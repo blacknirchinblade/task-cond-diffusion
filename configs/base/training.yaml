@@ -1,0 +1,69 @@
+# =============================================================================
+# configs/base/training.yaml
+# Training loop, optimizer, scheduler, logging configuration.
+# References: Palette (Saharia et al., SIGGRAPH 2022) training protocol.
+# =============================================================================
+
+training:
+  # ── General ──────────────────────────────────────────────────────────────────
+  seed: 42
+  num_epochs: 500                       # Full training budget (no limitation)
+  max_steps: null                       # If set, overrides num_epochs
+  resume_from: null                     # Path to checkpoint to resume from
+  output_dir: "results"
+
+  # ── Optimizer (AdamW — Palette default) ──────────────────────────────────────
+  optimizer:
+    name: "adamw"
+    lr: 1.0e-4
+    weight_decay: 0.0
+    betas: [0.9, 0.999]
+    eps: 1.0e-8
+    gradient_clip_norm: 1.0
+
+  # ── Learning Rate Scheduler ───────────────────────────────────────────────────
+  scheduler:
+    name: "cosine_with_warmup"          # cosine_with_warmup | constant | step
+    warmup_steps: 5000
+    min_lr: 1.0e-6
+
+  # ── Mixed Precision ───────────────────────────────────────────────────────────
+  mixed_precision: "bf16"               # bf16 preferred for CUDA 13 / RTX 5090
+  # Options: no | fp16 | bf16
+
+  # ── Multi-GPU (Distributed Data Parallel) ────────────────────────────────────
+  distributed:
+    enabled: false                      # Set true when running on 2×RTX 5090
+    backend: "nccl"
+    # Launch: torchrun --nproc_per_node=2 scripts/train.py
+
+  # ── Gradient Accumulation ────────────────────────────────────────────────────
+  gradient_accumulation_steps: 4        # Effective batch = batch_size × accum
+
+  # ── Checkpointing ────────────────────────────────────────────────────────────
+  checkpointing:
+    save_every_n_epochs: 10
+    save_top_k: 5                       # Keep top-k checkpoints by val PSNR
+    metric: "val/psnr"
+    mode: "max"
+
+  # ── Validation ───────────────────────────────────────────────────────────────
+  validation:
+    every_n_epochs: 5
+    num_samples_to_log: 8              # Images logged to wandb per val run
+    sampling_timesteps: 200            # Faster sampling during validation
+
+  # ── Logging ──────────────────────────────────────────────────────────────────
+  logging:
+    use_wandb: true
+    project: "task-cond-diffusion"
+    run_name: null                      # Auto-generated from config if null
+    log_every_n_steps: 50
+    use_tensorboard: true
+
+  # ── Early Stopping ───────────────────────────────────────────────────────────
+  early_stopping:
+    enabled: false                      # Disabled — full training budget
+    patience: 30
+    metric: "val/psnr"
+    mode: "max"

@@ -1,0 +1,63 @@
+# =============================================================================
+# configs/experiments/exp05_ablation.yaml
+# Experiment 5: Full ablation study.
+# Sequentially adds each proposed component on top of the baseline.
+# Produces the ablation table in the final report.
+#
+# Components ablated:
+#   A) Baseline (no conditioning, MSE only)
+#   B) + Task embedding
+#   C) + Frequency loss
+#   D) + Adaptive steps
+#   E) + Text prompt conditioning (full model)
+# =============================================================================
+
+# @package _global_
+defaults:
+  - /base/model
+  - /base/diffusion
+  - /base/dataset
+  - /base/training
+  - /base/losses
+  - _self_
+
+experiment:
+  name: "exp05_ablation"
+  description: >
+    Ablation table. Each row adds one component. Reports PSNR/SSIM/LPIPS
+    on all 4 tasks. All models trained for 200 epochs for fair comparison.
+
+ablation:
+  variants:
+    - id: "A_baseline"
+      model_conditioning_mode: "none"
+      losses_frequency_enabled: false
+      diffusion_adaptive_steps_enabled: false
+
+    - id: "B_task_embed"
+      model_conditioning_mode: "task_embed"
+      losses_frequency_enabled: false
+      diffusion_adaptive_steps_enabled: false
+
+    - id: "C_freq_loss"
+      model_conditioning_mode: "task_embed"
+      losses_frequency_enabled: true
+      losses_frequency_weight: 0.1
+      diffusion_adaptive_steps_enabled: false
+
+    - id: "D_adaptive_steps"
+      model_conditioning_mode: "task_embed"
+      losses_frequency_enabled: true
+      losses_frequency_weight: 0.1
+      diffusion_adaptive_steps_enabled: true
+
+    - id: "E_full_model"
+      model_conditioning_mode: "both"
+      losses_frequency_enabled: true
+      losses_frequency_weight: 0.1
+      diffusion_adaptive_steps_enabled: true
+
+training:
+  num_epochs: 200
+  logging:
+    run_name: "exp05_ablation"

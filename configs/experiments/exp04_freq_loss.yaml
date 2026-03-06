@@ -1,0 +1,42 @@
+# =============================================================================
+# configs/experiments/exp04_freq_loss.yaml
+# Experiment 4: Frequency-Aware Loss (Extension 2).
+# Adds FFT-domain MSE loss for sharper edges and textures.
+# Reference: Jiang et al., "Focal Frequency Loss for Image Reconstruction
+#            and Synthesis", ICCV 2021. arXiv:2012.12821
+# =============================================================================
+
+# @package _global_
+defaults:
+  - exp02_multitask
+  - _self_
+
+experiment:
+  name: "exp04_freq_loss"
+  description: >
+    Frequency-aware loss: L = L_spatial + λ * L_freq.
+    λ ablated over {0.01, 0.05, 0.1, 0.5}.
+    Evaluated via PSNR, SSIM, LPIPS (higher LPIPS is sharper textures).
+
+losses:
+  mse:
+    enabled: true
+    weight: 1.0
+  frequency:
+    enabled: true
+    weight: 0.1                # λ — best value found by ablation
+    loss_type: "ffl"
+    ffl_alpha: 1.0
+  perceptual:
+    enabled: true
+    weight: 0.05
+
+# Lambda ablation
+ablation:
+  freq_loss_weights: [0.01, 0.05, 0.1, 0.5]
+
+training:
+  resume_from: "results/checkpoints/exp02_multitask_best.pt"
+  num_epochs: 150
+  logging:
+    run_name: "exp04_freq_loss"

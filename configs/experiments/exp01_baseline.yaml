@@ -1,0 +1,48 @@
+# =============================================================================
+# configs/experiments/exp01_baseline.yaml
+# Experiment 1: Single-task Palette-style baseline.
+# Palette UNet, no task conditioning, single-task per run.
+# Reference: Saharia et al., "Palette: Image-to-Image Diffusion Models",
+#            SIGGRAPH 2022. arXiv:2111.05826
+# =============================================================================
+
+# @package _global_
+defaults:
+  - /base/model
+  - /base/diffusion
+  - /base/dataset
+  - /base/training
+  - /base/losses
+  - _self_
+
+experiment:
+  name: "exp01_baseline"
+  description: "Single-task Palette baseline. Reproduces Palette protocol."
+
+# Run one task at a time — override with: task=denoise|deblur|superres|lowlight
+task: "denoise"
+
+# Disable task conditioning for baseline
+model:
+  conditioning:
+    mode: "none"
+
+# Single-task training
+dataset:
+  tasks: ["${task}"]
+  dataloader:
+    task_sampling: "uniform"
+
+# Palette training hyperparams
+training:
+  num_epochs: 200
+  optimizer:
+    lr: 1.0e-4
+  logging:
+    run_name: "exp01_baseline_${task}"
+
+losses:
+  mse:
+    enabled: true
+  frequency:
+    enabled: false

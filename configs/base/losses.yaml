@@ -1,0 +1,35 @@
+# =============================================================================
+# configs/base/losses.yaml
+# Loss function composition.
+# Reference: Focal Frequency Loss (Jiang et al., ICCV 2021) for freq loss.
+# =============================================================================
+
+losses:
+  # ── Spatial MSE (DDPM / Palette baseline) ────────────────────────────────────
+  mse:
+    enabled: true
+    weight: 1.0
+
+  # ── Frequency-Aware Loss (Extension 2) ───────────────────────────────────────
+  # Reference: Jiang et al., "Focal Frequency Loss for Image Reconstruction
+  # and Synthesis", ICCV 2021. arXiv:2012.12821
+  frequency:
+    enabled: false                      # Enabled in exp04_freq_loss.yaml
+    weight: 0.1                         # λ in L = L_spatial + λ * L_freq
+    loss_type: "ffl"                    # ffl | fft_mse
+    ffl_alpha: 1.0                      # Focal frequency loss focusing param
+    ffl_patch_factor: 1
+    log_matrix: false
+
+  # ── Perceptual / LPIPS Loss ───────────────────────────────────────────────────
+  perceptual:
+    enabled: false                      # Enabled selectively in ablation
+    weight: 0.05
+    network: "vgg"                      # vgg | alex
+    normalize_input: true
+
+  # ── Charbonnier Loss (smooth L1 variant) ─────────────────────────────────────
+  charbonnier:
+    enabled: false
+    weight: 1.0
+    epsilon: 1.0e-3

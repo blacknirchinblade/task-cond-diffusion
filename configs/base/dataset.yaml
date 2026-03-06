@@ -1,0 +1,96 @@
+# =============================================================================
+# configs/base/dataset.yaml
+# Dataset and degradation pipeline configuration.
+# All datasets are loaded generically — no hardcoded paths.
+# =============================================================================
+
+dataset:
+  root: "datasets"                      # Relative to project root
+
+  # ── Active Tasks ─────────────────────────────────────────────────────────────
+  tasks:
+    - denoise
+    - deblur
+    - superres
+    - lowlight
+
+  # Task ID mapping (must match model.conditioning.num_tasks)
+  task_ids:
+    denoise: 0
+    deblur: 1
+    superres: 2
+    lowlight: 3
+
+  # Task text prompts (used when model.conditioning.mode = text_prompt)
+  task_prompts:
+    denoise: "remove noise from the image"
+    deblur: "deblur the image and restore sharp edges"
+    superres: "increase the resolution of the image"
+    lowlight: "enhance the brightness of the low-light image"
+
+  # ── Denoising ────────────────────────────────────────────────────────────────
+  denoise:
+    train_dirs:
+      bsd68: "denoise/BSD68"
+      sidd: "denoise/SIDD/train"
+      dnd: "denoise/DND"
+    val_dir: "denoise/SIDD/val"
+    noise_types: ["gaussian", "poisson", "salt_pepper", "jpeg"]   # Extension 3
+    gaussian_noise_range: [10, 50]      # σ uniformly sampled per Palette
+    poisson_peak: 255
+    salt_pepper_amount: 0.05
+    jpeg_quality_range: [30, 95]
+    # Weights for mixing noise types during training
+    noise_type_weights: [0.5, 0.2, 0.15, 0.15]
+
+  # ── Deblurring ───────────────────────────────────────────────────────────────
+  deblur:
+    train_dir: "deblur/GoPro/train"
+    val_dir: "deblur/GoPro/test"
+    # GoPro ships real paired sharp/blurred — no synthetic degradation needed
+    # Synthetic fallback for data augmentation:
+    synthetic_augment: true
+    kernel_size_range: [15, 31]
+    angle_range: [0, 360]
+
+  # ── Super-Resolution ─────────────────────────────────────────────────────────
+  superres:
+    train_dirs:
+      div2k: "superres/DIV2K/train"
+    val_dirs:
+      set5: "superres/Set5"
+      set14: "superres/Set14"
+      urban100: "superres/Urban100"
+      bsds100: "superres/BSDS100"
+    scale_factor: 4                     # ×4 super-resolution
+    downsampling: "bicubic"             # bicubic | bilinear | area
+
+  # ── Low-Light Enhancement ────────────────────────────────────────────────────
+  lowlight:
+    train_dirs:
+      lol: "lowlight/LOL/train"
+      sid: "lowlight/SID/train"
+    val_dir: "lowlight/LOL/eval15"
+    # LOL provides real paired low/normal-light — no synthetic needed
+    # Synthetic augmentation:
+    synthetic_augment: true
+    gamma_range: [2.0, 5.0]
+    exposure_range: [0.05, 0.3]
+
+  # ── General Data Augmentation ────────────────────────────────────────────────
+  augmentation:
+    random_crop_size: 256               # Crop to 256×256 during training
+    random_horizontal_flip: true
+    random_vertical_flip: false
+    random_rotation: false
+
+  # ── DataLoader ───────────────────────────────────────────────────────────────
+  dataloader:
+    batch_size: 8                       # Per GPU batch size
+    num_workers: 8
+    pin_memory: true
+    persistent_workers: true
+    prefetch_factor: 4
+    # Task sampling strategy during universal model training
+    task_sampling: "weighted"           # uniform | weighted | curriculum
+    task_weights: [0.3, 0.3, 0.2, 0.2] # denoise, deblur, superres, lowlight

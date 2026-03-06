@@ -1,0 +1,41 @@
+# =============================================================================
+# configs/experiments/exp07_prompt_conditioning.yaml
+# Experiment 7: Text Prompt Conditioning (Extension 4).
+# Uses CLIP text encoder instead of (or in addition to) task ID embedding.
+# Reference: DA-CLIP (Luo et al., ICLR 2024) arXiv:2308.01316
+#            InstructIR (Conde & Timofte, ECCV 2024) arXiv:2401.16557
+# =============================================================================
+
+# @package _global_
+defaults:
+  - exp02_multitask
+  - _self_
+
+experiment:
+  name: "exp07_prompt_conditioning"
+  description: >
+    CLIP text prompt conditioning. Replaces fixed task-ID integer with
+    natural language prompts encoded via CLIP ViT-B/32.
+    Enables zero-shot generalization to unseen task descriptions.
+
+model:
+  conditioning:
+    mode: "text_prompt"
+    text_encoder: "openai/clip-vit-base-patch32"
+    text_embed_dim: 512
+    inject_method: "cross_attention"     # Cross-attention instead of add
+
+dataset:
+  task_prompts:
+    denoise: "remove Gaussian noise from the photo"
+    deblur: "sharpen the motion-blurred photograph"
+    superres: "upscale the photo to 4x resolution"
+    lowlight: "brighten this dark underexposed image"
+
+training:
+  resume_from: "results/checkpoints/exp02_multitask_best.pt"
+  num_epochs: 150
+  optimizer:
+    lr: 5.0e-5                  # Lower LR — fine-tuning from task-embed model
+  logging:
+    run_name: "exp07_prompt_conditioning"

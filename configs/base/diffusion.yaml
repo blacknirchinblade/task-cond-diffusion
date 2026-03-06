@@ -1,0 +1,37 @@
+# =============================================================================
+# configs/base/diffusion.yaml
+# Gaussian diffusion process configuration.
+# References: DDPM (Ho et al., NeurIPS 2020), DDIM (Song et al., ICLR 2021),
+#             Palette (Saharia et al., SIGGRAPH 2022)
+# =============================================================================
+
+diffusion:
+  # ── Noise Schedule ──────────────────────────────────────────────────────────
+  schedule: "cosine"                    # Options: cosine | linear
+  # cosine schedule: Nichol & Dhariwal, NeurIPS 2021
+  # linear schedule: Ho et al., NeurIPS 2020
+  timesteps: 2000                       # Total training diffusion steps
+  beta_start: 0.0001                    # β_1 (linear schedule only)
+  beta_end: 0.02                        # β_T (linear schedule only)
+  cosine_s: 0.008                       # Offset for cosine schedule
+
+  # ── Training Objective ──────────────────────────────────────────────────────
+  prediction_type: "epsilon"            # Predict noise ε (DDPM default)
+  # Options: epsilon | x_start | v_prediction
+
+  # ── Sampling ────────────────────────────────────────────────────────────────
+  sampler: "ddim"                       # Options: ddpm | ddim | dpm_solver
+  sampling_timesteps: 200               # Steps used at inference (DDIM accelerated)
+  # Full: 2000 → Fast: 100 (ablation target)
+  ddim_eta: 0.0                         # η=0 → deterministic DDIM
+
+  # ── Adaptive Early Stopping (Extension 1) ───────────────────────────────────
+  adaptive_steps:
+    enabled: false                      # Enabled in exp03_adaptive_steps.yaml
+    confidence_threshold: 0.95         # Stop when confidence ≥ threshold
+    min_steps: 50                       # Never stop before this many steps
+    check_every: 10                     # Evaluate confidence every N steps
+
+  # ── Loss Weighting ──────────────────────────────────────────────────────────
+  loss_weighting: "snr"                 # Options: uniform | snr | min_snr
+  min_snr_gamma: 5.0                    # Min-SNR-γ (Hang et al., ICCV 2023)

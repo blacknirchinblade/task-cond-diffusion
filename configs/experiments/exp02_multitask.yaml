@@ -1,0 +1,44 @@
+# =============================================================================
+# configs/experiments/exp02_multitask.yaml
+# Experiment 2: Universal multi-task model with task embedding conditioning.
+# All 4 tasks trained simultaneously on a shared model.
+# Reference: Palette (Saharia et al., SIGGRAPH 2022) + task conditioning
+#            inspired by PromptIR (Potlapalli et al., NeurIPS 2023)
+#            arXiv:2306.13090
+# =============================================================================
+
+# @package _global_
+defaults:
+  - /base/model
+  - /base/diffusion
+  - /base/dataset
+  - /base/training
+  - /base/losses
+  - _self_
+
+experiment:
+  name: "exp02_multitask"
+  description: "Universal model. Task-ID embedding injected into every UNet block."
+
+model:
+  conditioning:
+    mode: "task_embed"
+    task_embed_dim: 128
+    inject_method: "add"
+
+dataset:
+  tasks: ["denoise", "deblur", "superres", "lowlight"]
+  dataloader:
+    task_sampling: "weighted"
+    task_weights: [0.3, 0.3, 0.2, 0.2]
+
+training:
+  num_epochs: 500
+  logging:
+    run_name: "exp02_multitask"
+
+losses:
+  mse:
+    enabled: true
+  frequency:
+    enabled: false

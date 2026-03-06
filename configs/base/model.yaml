@@ -1,0 +1,37 @@
+# =============================================================================
+# configs/base/model.yaml
+# Base UNet diffusion model configuration.
+# All values are referenced from Palette (Saharia et al., SIGGRAPH 2022)
+# and DDPM (Ho et al., NeurIPS 2020) unless noted.
+# =============================================================================
+
+model:
+  # ── Architecture ────────────────────────────────────────────────────────────
+  name: "TaskCondUNet"                  # Registry key → models/unet/unet.py
+  image_size: 256                       # Spatial resolution (H = W)
+  in_channels: 6                        # Concatenated [degraded, noisy_target]
+  out_channels: 3                       # Predicted noise (RGB)
+  base_channels: 128                    # UNet base channel width
+  channel_multipliers: [1, 2, 4, 8]    # Channel widths per resolution level
+  num_res_blocks: 2                     # ResBlocks per resolution level
+  attention_resolutions: [16, 8]        # Apply self-attention at these resolutions
+  dropout: 0.1
+  use_checkpoint: false                 # Gradient checkpointing (saves VRAM)
+  use_scale_shift_norm: true            # AdaGN scale+shift (DDPM++ style)
+
+  # ── Time Embedding ──────────────────────────────────────────────────────────
+  time_embed_dim: 512                   # Sinusoidal + MLP time embedding dim
+
+  # ── Task Conditioning ───────────────────────────────────────────────────────
+  conditioning:
+    mode: "task_embed"                  # Options: task_embed | text_prompt | both
+    num_tasks: 4                        # 0=denoise 1=deblur 2=superres 3=lowlight
+    task_embed_dim: 128                 # Per Palette / task conditioning design
+    text_encoder: "openai/clip-vit-base-patch32"  # Used when mode=text_prompt
+    text_embed_dim: 512                 # CLIP output dim
+    inject_method: "add"               # How to inject into blocks: add | concat
+
+  # ── EMA ─────────────────────────────────────────────────────────────────────
+  ema:
+    enabled: true
+    decay: 0.9999                       # Palette default

@@ -1,0 +1,38 @@
+# =============================================================================
+# configs/inference/infer.yaml
+# Inference / evaluation configuration.
+# =============================================================================
+
+# @package _global_
+defaults:
+  - /base/model
+  - /base/diffusion
+  - /base/dataset
+  - _self_
+
+inference:
+  checkpoint: "results/checkpoints/exp02_multitask_best.pt"
+  output_dir: "results/figures"
+  device: "cuda"
+
+  # ── Sampling ────────────────────────────────────────────────────────────────
+  sampler: "ddim"
+  sampling_timesteps: 200
+  ddim_eta: 0.0
+
+  # ── Evaluation Mode ─────────────────────────────────────────────────────────
+  mode: "eval"                           # eval | demo | sweep
+  task: null                             # null = run all 4 tasks
+  split: "test"
+
+  # ── Metrics ──────────────────────────────────────────────────────────────────
+  compute_psnr: true
+  compute_ssim: true
+  compute_lpips: true
+  save_images: true
+  num_visualization_samples: 16         # Save this many side-by-side comparisons
+
+  # ── Step Sweep (for Experiment 3 plot) ───────────────────────────────────────
+  step_sweep:
+    enabled: false
+    steps: [1000, 500, 200, 100, 50]

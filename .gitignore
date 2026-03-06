@@ -1,0 +1,93 @@
+# =============================================================================
+# .gitignore — TaskCondDiff
+# =============================================================================
+
+# ── Python ────────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+*.pyc
+*.pyo
+
+# ── Virtual Environments ──────────────────────────────────────────────────────
+env/
+venv/
+ENV/
+.venv/
+.env
+
+# ── Jupyter Notebooks ─────────────────────────────────────────────────────────
+.ipynb_checkpoints
+*/.ipynb_checkpoints/*
+*.ipynb_checkpoints
+
+# ── Datasets (large binary files — version separately) ────────────────────────
+datasets/denoise/BSD68/
+datasets/denoise/SIDD/
+datasets/denoise/DND/
+datasets/deblur/GoPro/
+datasets/superres/DIV2K/
+datasets/superres/Set5/
+datasets/superres/Set14/
+datasets/superres/Urban100/
+datasets/superres/BSDS100/
+datasets/lowlight/LOL/
+datasets/lowlight/SID/
+
+# ── Model Checkpoints ─────────────────────────────────────────────────────────
+results/checkpoints/*.pt
+results/checkpoints/*.pth
+results/checkpoints/*.ckpt
+*.pt
+*.pth
+*.ckpt
+
+# ── Logs & Outputs ────────────────────────────────────────────────────────────
+results/logs/
+wandb/
+runs/
+*.log
+*.out
+
+# ── Generated Figures / Tables (keep notebooks, not outputs) ──────────────────
+results/figures/*.png
+results/figures/*.jpg
+results/figures/*.pdf
+results/tables/*.csv
+results/tables/*.xlsx
+
+# ── OS & IDE ──────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# ── Hydra / OmegaConf runtime outputs ─────────────────────────────────────────
+outputs/
+multirun/
+.hydra/
+
+# ── Reference Papers (PDFs — user manages these) ──────────────────────────────
+# Uncomment to also exclude PDFs from git tracking
+# Reference\ Papers/**/*.pdf

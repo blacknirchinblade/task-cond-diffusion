@@ -1,0 +1,35 @@
+# =============================================================================
+# configs/experiments/exp06_robustness.yaml
+# Experiment 6: Noise-Robust Training evaluation (Extension 3).
+# Trains with multiple noise types; tests on out-of-distribution degradations.
+# =============================================================================
+
+# @package _global_
+defaults:
+  - exp02_multitask
+  - _self_
+
+experiment:
+  name: "exp06_robustness"
+  description: >
+    Robustness evaluation. Model trained with Gaussian+Poisson+salt_pepper+JPEG.
+    Tested on OOD: rain streaks, haze, mixed degradations.
+    Compared against Gaussian-only baseline (exp02_multitask).
+
+dataset:
+  denoise:
+    noise_types: ["gaussian", "poisson", "salt_pepper", "jpeg"]
+    noise_type_weights: [0.4, 0.2, 0.2, 0.2]
+
+robustness:
+  ood_types:
+    - "rain"                   # Synthetic rain streaks
+    - "haze"                   # Foggy / hazy images
+    - "mixed"                  # Multiple simultaneous degradations
+    - "extreme_noise"          # σ > 75 (beyond training range)
+
+training:
+  resume_from: "results/checkpoints/exp02_multitask_best.pt"
+  num_epochs: 100
+  logging:
+    run_name: "exp06_robustness"

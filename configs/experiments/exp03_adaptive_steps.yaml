@@ -1,0 +1,43 @@
+# =============================================================================
+# configs/experiments/exp03_adaptive_steps.yaml
+# Experiment 3: Adaptive diffusion step reduction (Extension 1).
+# Trains a confidence head for early termination.
+# Tests inference at T=1000,500,200,100,50 — measures PSNR vs runtime.
+# =============================================================================
+
+# @package _global_
+defaults:
+  - exp02_multitask
+  - _self_
+
+experiment:
+  name: "exp03_adaptive_steps"
+  description: >
+    Adaptive early stopping via confidence head. Ablates sampling steps:
+    T ∈ {1000, 500, 200, 100, 50}. Plots PSNR-vs-runtime Pareto curve.
+
+model:
+  conditioning:
+    mode: "task_embed"
+  # Confidence head architecture
+  confidence_head:
+    enabled: true
+    hidden_dim: 256
+    loss_weight: 0.1           # λ_conf to balance confidence + denoising loss
+
+diffusion:
+  adaptive_steps:
+    enabled: true
+    confidence_threshold: 0.95
+    min_steps: 50
+    check_every: 10
+
+# Step ablation grid — evaluated at inference (not training)
+ablation:
+  sampling_steps: [1000, 500, 200, 100, 50]
+
+training:
+  resume_from: "results/checkpoints/exp02_multitask_best.pt"
+  num_epochs: 100              # Fine-tune from multitask checkpoint
+  logging:
+    run_name: "exp03_adaptive_steps"
