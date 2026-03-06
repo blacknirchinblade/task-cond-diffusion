@@ -1,13 +1,40 @@
 """
 taskcond_diffusion.models.unet
-===============================
-Time- and task-conditioned UNet backbone.
+================================
+Task-conditioned U-Net building blocks and full model.
 
-References:
-    - Dhariwal & Nichol, NeurIPS 2021. arXiv:2105.05233
-    - Saharia et al., SIGGRAPH 2022. arXiv:2111.05826
+Public API::
 
-Public API (available after Phase 4 implementation)::
-
-    from taskcond_diffusion.models.unet import TaskCondUNet
+    from taskcond_diffusion.models.unet import (
+        TaskCondUNet,
+        SinusoidalTimeEmbedding,
+        TimeEmbeddingMLP,
+        SelfAttentionBlock,
+        CrossAttentionBlock,
+        ResBlock,
+        Downsample,
+        Upsample,
+    )
 """
+
+from taskcond_diffusion.models.unet.embeddings import (
+    SinusoidalTimeEmbedding,
+    TimeEmbeddingMLP,
+)
+from taskcond_diffusion.models.unet.attention import (
+    SelfAttentionBlock,
+    CrossAttentionBlock,
+)
+from taskcond_diffusion.models.unet.blocks import ResBlock, Downsample, Upsample
+from taskcond_diffusion.models.unet.unet import TaskCondUNet
+
+__all__ = [
+    "TaskCondUNet",
+    "SinusoidalTimeEmbedding",
+    "TimeEmbeddingMLP",
+    "SelfAttentionBlock",
+    "CrossAttentionBlock",
+    "ResBlock",
+    "Downsample",
+    "Upsample",
+]
