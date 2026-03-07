@@ -1,0 +1,137 @@
+"""
+taskcond_diffusion.data.datasets.lowlight
+===========================================
+Low-light enhancement dataset: LOL v1/v2, SID (Sony/Fuji), VE-LOL.
+
+Supports both:
+
+- **Real pairs**: normal/low-exposure pairs loaded from disk (LOL, SID).
+- **Synthetic**: synthetic gamma + exposure degradation applied to clean
+  images for cross-task data augmentation.
+
+References
+----------
+- LOL: "Deep Retinex Decomposition for Low-Light Enhancement",
+  Wei et al., BMVC 2018. (paired real low-light)
+- SID: "Learning to See in the Dark", Chen et al., CVPR 2018.
+- LOL v2: Yang et al., TPAMI 2021.
+
+Expected directory structure (real paired)::
+
+    LOL/
+      train/
+        low/   *.png
+        high/  *.png
+      eval15/
+        low/   *.png
+        high/  *.png
+
+Example
+-------
+>>> cfg = OmegaConf.create({"root": "datasets/lowlight/LOL",
+...                          "split": "train", "lowlight_type": "real"})
+>>> ds = LowLightDataset(cfg)
+>>> sample = ds[0]  # {"clean": Tensor, "degraded": Tensor, "task_id": 3}
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import torch
+from omegaconf import DictConfig
+
+from taskcond_diffusion.data.datasets.base import BaseRestorationDataset
+from taskcond_diffusion.data.degradations.pipeline import DegradationPipeline
+
+
+class LowLightDataset(BaseRestorationDataset):
+    """Low-light enhancement dataset for LOL, SID, and VE-LOL.
+
+    Parameters
+    ----------
+    cfg : DictConfig
+        Must contain:
+
+        - ``root``           : str, dataset root.
+        - ``split``          : str, ``"train"`` | ``"val"`` | ``"test"``.
+        - ``lowlight_type``  : str, ``"real"`` (paired from disk) |
+          ``"synthetic"`` (on-the-fly gamma degradation).
+        - ``high_dir``       : str, subfolder for normal-exposure images
+          (default ``"high"``). Used when ``lowlight_type="real"``.
+        - ``low_dir``        : str, subfolder for low-exposure images
+          (default ``"low"``).  Used when ``lowlight_type="real"``.
+    """
+
+    TASK_ID: int = 3
+
+    def __init__(self, cfg: DictConfig, split: str | None = None) -> None:
+        self.lowlight_type: str = str(cfg.get("lowlight_type", "real"))
+        self._pipeline = DegradationPipeline.build(
+            "lowlight", cfg.get("degradation", cfg)
+        )
+        super().__init__(cfg, split)
+
+    @property
+    def task_id(self) -> int:
+        return self.TASK_ID
+
+    def _setup(self) -> None:
+        """Build image_paths list based on lowlight_type."""
+        if self.lowlight_type == "real":
+            # LOL structure: root/train/high/ and root/train/low/
+            # or root/eval15/high/ and root/eval15/low/
+            split_map = {"train": "train", "val": "eval15", "test": "eval15"}
+            split_folder = split_map.get(self.split, self.split)
+
+            high_dir_name: str = str(self.cfg.get("high_dir", "high"))
+            low_dir_name: str = str(self.cfg.get("low_dir", "low"))
+
+            high_dir = self.root / split_folder / high_dir_name
+            low_dir = self.root / split_folder / low_dir_name
+
+            if not high_dir.exists():
+                raise FileNotFoundError(
+                    f"LowLightDataset: high dir not found: {high_dir}. "
+                    "Download LOL from scripts/download_datasets.sh."
+                )
+
+            self.image_paths = self._glob_images(high_dir)   # clean = "high"
+            self._low_paths = self._glob_images(low_dir)
+
+            if not self.image_paths:
+                raise RuntimeError(
+                    f"LowLightDataset: no images in {high_dir}."
+                )
+
+        else:
+            # Synthetic mode: load any images as "clean"
+            if not self.root.exists():
+                raise FileNotFoundError(
+                    f"LowLightDataset: root not found: {self.root}"
+                )
+            self.image_paths = self._glob_images(self.root)
+            self._low_paths = None
+
+    def _load_pair(
+        self, idx: int
+    ) -> tuple[torch.Tensor, torch.Tensor, dict]:
+        """Load a normal/dark pair at index ``idx``."""
+        clean = self._load_image(self.image_paths[idx])
+
+        if self.lowlight_type == "real":
+            degraded = self._load_image(self._low_paths[idx])
+            meta = {"lowlight_type": "real_paired"}
+        else:
+            degraded, meta = self._pipeline(clean)
+
+        return clean, degraded, meta
+
+    def __repr__(self) -> str:
+        return (
+            f"LowLightDataset("
+            f"split='{self.split}', "
+            f"n={len(self)}, "
+            f"lowlight_type='{self.lowlight_type}', "
+            f"root='{self.root}')"
+        )
