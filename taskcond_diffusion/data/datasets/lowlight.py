@@ -53,7 +53,8 @@ class LowLightDataset(BaseRestorationDataset):
     cfg : DictConfig
         Must contain:
 
-        - ``root``           : str, dataset root.
+        - ``root``           : str, primary dataset root (LOL structure:
+          ``root/train/high``, ``root/train/low``, ``root/eval15/...``).
         - ``split``          : str, ``"train"`` | ``"val"`` | ``"test"``.
         - ``lowlight_type``  : str, ``"real"`` (paired from disk) |
           ``"synthetic"`` (on-the-fly gamma degradation).
@@ -61,6 +62,11 @@ class LowLightDataset(BaseRestorationDataset):
           (default ``"high"``). Used when ``lowlight_type="real"``.
         - ``low_dir``        : str, subfolder for low-exposure images
           (default ``"low"``).  Used when ``lowlight_type="real"``.
+        - ``extra_roots``    : list[str], optional additional dataset roots
+          for training (e.g. SID).  Each must follow the same
+          ``root/train/high`` + ``root/train/low`` structure.
+          Missing or unconverted extras are silently skipped.
+          Only used for ``split="train"``.
     """
 
     TASK_ID: int = 3
@@ -85,10 +91,10 @@ class LowLightDataset(BaseRestorationDataset):
             split_folder = split_map.get(self.split, self.split)
 
             high_dir_name: str = str(self.cfg.get("high_dir", "high"))
-            low_dir_name: str = str(self.cfg.get("low_dir", "low"))
+            low_dir_name: str  = str(self.cfg.get("low_dir",  "low"))
 
             high_dir = self.root / split_folder / high_dir_name
-            low_dir = self.root / split_folder / low_dir_name
+            low_dir  = self.root / split_folder / low_dir_name
 
             if not high_dir.exists():
                 raise FileNotFoundError(
@@ -96,13 +102,31 @@ class LowLightDataset(BaseRestorationDataset):
                     "Download LOL from scripts/download_datasets.sh."
                 )
 
-            self.image_paths = self._glob_images(high_dir)   # clean = "high"
-            self._low_paths = self._glob_images(low_dir)
+            self.image_paths = self._glob_images(high_dir)
+            self._low_paths  = self._glob_images(low_dir)
 
             if not self.image_paths:
                 raise RuntimeError(
                     f"LowLightDataset: no images in {high_dir}."
                 )
+
+            # Extra training roots (e.g. SID converted by scripts/prepare_sid.py).
+            # Only merged for training; val/test always use the primary root only.
+            # Extras that haven't been converted yet are silently skipped.
+            if self.split == "train":
+                extra_roots = list(self.cfg.get("extra_roots", []) or [])
+                for extra_root_str in extra_roots:
+                    e_root  = Path(str(extra_root_str))
+                    e_high  = e_root / "train" / high_dir_name
+                    e_low   = e_root / "train" / low_dir_name
+                    if not e_high.exists() or not e_low.exists():
+                        # Not yet converted — skip without crashing
+                        continue
+                    extra_hi = self._glob_images(e_high)
+                    extra_lo = self._glob_images(e_low)
+                    if extra_hi and len(extra_hi) == len(extra_lo):
+                        self.image_paths += extra_hi
+                        self._low_paths  += extra_lo
 
         else:
             # Synthetic mode: load any images as "clean"
