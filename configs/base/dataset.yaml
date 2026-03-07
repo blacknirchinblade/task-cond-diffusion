@@ -1,11 +1,20 @@
 # =============================================================================
 # configs/base/dataset.yaml
 # Dataset and degradation pipeline configuration.
-# All datasets are loaded generically — no hardcoded paths.
+# All datasets are loaded generically — no hardcoded values.
+#
+# Root resolution rules per task (BaseRestorationDataset):
+#   - If train_root / val_root present: used for the respective split.
+#   - Otherwise: root is used for all splits (dataset _setup() handles subdirs).
+#
+# Deblur  : root/train/sharp+blur   root/test/sharp+blur  (split in subdir)
+# LowLight: root/train/high+low     root/eval15/high+low  (split in subdir)
+# Denoise : train_root/   val_root/               (separate directories)
+# SuperRes: train_root/   val_root/               (separate directories)
 # =============================================================================
 
 dataset:
-  root: "datasets"                      # Relative to project root
+  root: "datasets"                      # project-relative dataset root (unused directly)
 
   # ── Active Tasks ─────────────────────────────────────────────────────────────
   tasks:
@@ -29,68 +38,65 @@ dataset:
     lowlight: "enhance the brightness of the low-light image"
 
   # ── Denoising ────────────────────────────────────────────────────────────────
+  # Primary source: SIDD (real smartphone noise pairs).
+  # DND is a test-only benchmark (no public clean GT) — not used here.
+  # BSD68 can be added as train_root if downloaded (68 grayscale images).
   denoise:
-    train_dirs:
-      bsd68: "denoise/BSD68"
-      sidd: "denoise/SIDD/train"
-      dnd: "denoise/DND"
-    val_dir: "denoise/SIDD/val"
-    noise_types: ["gaussian", "poisson", "salt_pepper", "jpeg"]   # Extension 3
-    gaussian_noise_range: [10, 50]      # σ uniformly sampled per Palette
+    train_root: "datasets/denoise/SIDD/train"
+    val_root:   "datasets/denoise/SIDD/val"
+    paired: true                            # load real noisy/clean pairs from disk
+    noise_types: ["gaussian", "poisson", "salt_pepper", "jpeg"]
+    gaussian_noise_range: [10, 50]
     poisson_peak: 255
     salt_pepper_amount: 0.05
     jpeg_quality_range: [30, 95]
-    # Weights for mixing noise types during training
     noise_type_weights: [0.5, 0.2, 0.15, 0.15]
 
   # ── Deblurring ───────────────────────────────────────────────────────────────
+  # GoPro ships real paired sharp/blurred images.
+  # _setup() appends self.split → root/train/ and root/test/
   deblur:
-    train_dir: "deblur/GoPro/train"
-    val_dir: "deblur/GoPro/test"
-    # GoPro ships real paired sharp/blurred — no synthetic degradation needed
-    # Synthetic fallback for data augmentation:
+    root: "datasets/deblur/GoPro"
+    blur_type: "real"
     synthetic_augment: true
     kernel_size_range: [15, 31]
     angle_range: [0, 360]
 
   # ── Super-Resolution ─────────────────────────────────────────────────────────
+  # DIV2K HR images are used for training; LR is generated on-the-fly (bicubic).
+  # val_root points to Set5 (5 standard benchmark images) for fast validation.
   superres:
-    train_dirs:
-      div2k: "superres/DIV2K/train"
-    val_dirs:
-      set5: "superres/Set5"
-      set14: "superres/Set14"
-      urban100: "superres/Urban100"
-      bsds100: "superres/BSDS100"
-    scale_factor: 4                     # ×4 super-resolution
-    downsampling: "bicubic"             # bicubic | bilinear | area
+    train_root: "datasets/superres/DIV2K/train/DIV2K_train_HR"
+    val_root:   "datasets/superres/Set5"
+    scale_factor: 4
+    downsampling: "bicubic"
+    return_upsampled: true
 
   # ── Low-Light Enhancement ────────────────────────────────────────────────────
+  # LOL v1: 485 train pairs + 15 eval pairs.
+  # _setup() maps split → root/train/ or root/eval15/ automatically.
   lowlight:
-    train_dirs:
-      lol: "lowlight/LOL/train"
-      sid: "lowlight/SID/train"
-    val_dir: "lowlight/LOL/eval15"
-    # LOL provides real paired low/normal-light — no synthetic needed
-    # Synthetic augmentation:
+    root: "datasets/lowlight/LOL"
+    lowlight_type: "real"
+    high_dir: "high"
+    low_dir: "low"
     synthetic_augment: true
     gamma_range: [2.0, 5.0]
     exposure_range: [0.05, 0.3]
 
   # ── General Data Augmentation ────────────────────────────────────────────────
   augmentation:
-    random_crop_size: 256               # Crop to 256×256 during training
+    random_crop_size: 256
     random_horizontal_flip: true
     random_vertical_flip: false
     random_rotation: false
 
   # ── DataLoader ───────────────────────────────────────────────────────────────
   dataloader:
-    batch_size: 8                       # Per GPU batch size
+    batch_size: 8
     num_workers: 8
     pin_memory: true
     persistent_workers: true
     prefetch_factor: 4
-    # Task sampling strategy during universal model training
-    task_sampling: "weighted"           # uniform | weighted | curriculum
-    task_weights: [0.3, 0.3, 0.2, 0.2] # denoise, deblur, superres, lowlight
+    task_sampling: "weighted"
+    task_weights: [0.3, 0.3, 0.2, 0.2]   # denoise, deblur, superres, lowlight
