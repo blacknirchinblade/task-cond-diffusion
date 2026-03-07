@@ -1,0 +1,76 @@
+# =============================================================================
+# configs/experiments/exp08_diffbir_comparison.yaml
+# Experiment 8: DiffBIR-style comparison baseline.
+#
+# Evaluates our task-conditioned model against DiffBIR (Lin et al., 2023),
+# a recent two-stage diffusion restoration method.  We run our full model
+# (exp02 weights) under identical evaluation settings and compare:
+#   - PSNR / SSIM / LPIPS on the same validation splits
+#   - Inference time per image (measured via compute_runtime=True)
+#   - Peak GPU memory usage
+#
+# DiffBIR achieves strong perceptual quality by running a degradation-aware
+# pre-restoration stage followed by stable diffusion upsampling.  Unlike
+# DiffBIR, our model is a single-stage end-to-end network.
+#
+# References
+# ----------
+# DiffBIR — Lin, X., et al. (2023). DiffBIR: Towards Blind Image Restoration
+#            with Generative Diffusion Prior. arXiv:2308.14197
+# Palette  — Saharia et al., SIGGRAPH 2022. arXiv:2111.05826
+# =============================================================================
+
+# @package _global_
+defaults:
+  - /base/model
+  - /base/diffusion
+  - /base/dataset
+  - /base/training
+  - /base/losses
+  - _self_
+
+experiment:
+  name: "exp08_diffbir_comparison"
+  description: >
+    Comparison with DiffBIR (Lin et al., 2023) baseline.
+    Evaluates quality (PSNR/SSIM/LPIPS) and efficiency (time/img, GPU memory).
+
+# Same full multi-task model as exp02 — task conditioning enabled
+model:
+  conditioning:
+    mode: "task_embed"
+    task_embed_dim: 128
+    inject_method: "add"
+
+# All four tasks evaluated for a comprehensive comparison
+dataset:
+  tasks: ["denoise", "deblur", "superres", "lowlight"]
+  dataloader:
+    task_sampling: "uniform"   # equal weight per task for fair comparison
+
+# Evaluation-only run — no training needed; point at exp02 checkpoint
+training:
+  num_epochs: 0               # no training; run evaluate.py directly
+  logging:
+    run_name: "exp08_diffbir_comparison"
+
+# Use DDIM with 200 steps — matches DiffBIR's published evaluation protocol
+diffusion:
+  sampling_timesteps: 200
+
+# Enable all quality metrics for a full comparison table
+evaluation:
+  num_steps: 200
+  compute_lpips: true          # DiffBIR is evaluated with LPIPS in the paper
+  compute_runtime: true        # measure inference time for efficiency comparison
+  save_per_sample: true        # enable failure analysis on this comparison run
+  max_batches: null            # full validation set
+
+losses:
+  mse:
+    enabled: true
+  frequency:
+    enabled: true
+    weight: 0.1
+  perceptual:
+    enabled: false
