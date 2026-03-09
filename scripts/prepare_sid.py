@@ -2,7 +2,7 @@
 scripts/prepare_sid.py
 =======================
 Extract Sony2025.zip / Fuji2025.zip, demosaic RAW files with rawpy, and
-save as 16-bit PNG pairs organised for LowLightDataset.
+save as 8-bit PNG pairs organised for LowLightDataset.
 
 Output structure
 ----------------
@@ -23,21 +23,21 @@ Notes
 - SID train split  : scene IDs starting with 00
 - SID test  split  : scene IDs starting with 10 (Sony), 10/20 (Fuji)
 - Multiple short exposures per scene all pair with the same long GT.
-- Conversion uses rawpy with camera white-balance, 16-bit output — standard
-  for SID (Chen et al., CVPR 2018).  Expect ~30-60 min for ~5000 RAW files.
+- Conversion uses rawpy with camera white-balance, 8-bit PNG output.
+  Expect ~30-60 min for ~5000 RAW files.
+- Uses multiprocessing 'spawn' start method to avoid rawpy+OpenMP deadlocks.
 """
 
 from __future__ import annotations
 
-import os
 import re
 import zipfile
+import multiprocessing
 from pathlib import Path
-from multiprocessing import Pool, cpu_count
 
 import numpy as np
 import rawpy
-import imageio.v3 as iio
+from PIL import Image
 from tqdm import tqdm
 
 
@@ -52,23 +52,24 @@ ZIP_FILES = {
 }
 EXTRACT_TMP = PROJECT_ROOT / "datasets" / "lowlight" / "_sid_raw_tmp"
 SID_OUT     = PROJECT_ROOT / "datasets" / "lowlight" / "SID"
-WORKERS     = max(1, cpu_count() - 2)   # leave 2 cores for OS
+WORKERS     = max(1, multiprocessing.cpu_count() - 2)   # leave 2 cores for OS
 
 
 # ---------------------------------------------------------------------------
-# RAW → 16-bit numpy
+# RAW → 8-bit numpy
 # ---------------------------------------------------------------------------
 
-def raw_to_rgb16(raw_path: Path) -> np.ndarray:
-    """Demosaic a RAW file to a 16-bit uint8 RGB array (H, W, 3)."""
+def raw_to_rgb8(raw_path: Path) -> np.ndarray:
+    """Demosaic a RAW file to an 8-bit uint8 RGB array (H, W, 3)."""
     with rawpy.imread(str(raw_path)) as raw:
-        rgb = raw.postprocess(
+        rgb16 = raw.postprocess(
             use_camera_wb=True,
             half_size=False,
             no_auto_bright=True,
-            output_bps=16,          # 16-bit
+            output_bps=16,          # rawpy returns uint16
         )
-    return rgb   # uint16, (H, W, 3)
+    # Downscale to 8-bit — PIL PNG requires uint8 for RGB images
+    return (rgb16 >> 8).astype(np.uint8)
 
 
 def convert_pair(args):
@@ -81,12 +82,12 @@ def convert_pair(args):
 
     try:
         if not hi_out.exists():
-            rgb = raw_to_rgb16(Path(long_path))
-            iio.imwrite(str(hi_out), rgb)
+            rgb8 = raw_to_rgb8(Path(long_path))
+            Image.fromarray(rgb8).save(str(hi_out))
 
         if not lo_out.exists():
-            rgb = raw_to_rgb16(Path(short_path))
-            iio.imwrite(str(lo_out), rgb)
+            rgb8 = raw_to_rgb8(Path(short_path))
+            Image.fromarray(rgb8).save(str(lo_out))
         return True, None
     except Exception as e:
         return False, f"{short_path}: {e}"
@@ -181,7 +182,8 @@ def main():
         # ── Step 3: Convert in parallel ───────────────────────────────────
         print(f"Converting with {WORKERS} workers …\n")
         errors = []
-        with Pool(WORKERS) as pool:
+        ctx = multiprocessing.get_context("spawn")
+        with ctx.Pool(WORKERS) as pool:
             for ok, err in tqdm(
                 pool.imap_unordered(convert_pair, new_pairs, chunksize=4),
                 total=len(new_pairs),

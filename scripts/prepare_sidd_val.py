@@ -68,7 +68,7 @@ def main():
         print("Run: pip install datasets")
         return
 
-    ds = load_dataset("talib-sid/sidd-val", split="train")   # only one split
+    ds = load_dataset("talib-sid/sidd-val", split="validation")   # only split available
 
     print(f"Dataset loaded: {len(ds)} samples")
     print(f"Columns: {ds.column_names}\n")
