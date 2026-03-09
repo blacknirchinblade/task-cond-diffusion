@@ -76,12 +76,12 @@ dataset:
   # LOL v1: 485 train pairs + 15 eval pairs.
   # _setup() maps split → root/train/ or root/eval15/ automatically.
   # SID (Sony + Fuji) added as extra_roots after running scripts/prepare_sid.py.
+  # prepare_sid.py outputs all sensors combined into SID/train/high + SID/train/low.
   # extra_roots are silently skipped if the conversion hasn't been run yet.
   lowlight:
     root: "datasets/lowlight/LOL"
     extra_roots:
-      - "datasets/lowlight/SID/Sony"
-      - "datasets/lowlight/SID/Fuji"
+      - "datasets/lowlight/SID"
     lowlight_type: "real"
     high_dir: "high"
     low_dir: "low"
