@@ -193,20 +193,22 @@ def _build_trainer_cfg(cfg: DictConfig, steps_per_epoch: int) -> DictConfig:
     es = tr.get("early_stopping", {})
 
     return OmegaConf.create({
-        "max_steps":     max_steps,
-        "grad_clip":     float(tr.optimizer.get("gradient_clip_norm", 1.0)),
-        "log_every":     int(tr.logging.get("log_every_n_steps", 50)),
-        "save_every":    int(tr.checkpointing.get("save_every_n_epochs", 10)) * steps_per_epoch,
-        "val_every":     int(tr.validation.get("every_n_epochs", 5)) * steps_per_epoch,
-        "output_dir":    str(tr.get("output_dir", "results")),
-        "use_wandb":     bool(tr.logging.get("use_wandb", False)),
-        "amp":           str(tr.get("mixed_precision", "no")) != "no",
-        "ema_decay":     float(cfg.model.ema.get("decay", 0.9999))
-                         if cfg.model.get("ema", {}).get("enabled", True) else 0.0,
-        "resume":        tr.get("resume_from", None),
-        "early_stopping": bool(es.get("enabled", False)),
-        "patience":      int(es.get("patience", 30)),
-        "save_top_k":    int(tr.checkpointing.get("save_top_k", 5)),
+        "max_steps":       max_steps,
+        "grad_clip":       float(tr.optimizer.get("gradient_clip_norm", 1.0)),
+        "log_every":       int(tr.logging.get("log_every_n_steps", 50)),
+        "save_every":      int(tr.checkpointing.get("save_every_n_epochs", 10)) * steps_per_epoch,
+        "val_every":       int(tr.validation.get("every_n_epochs", 5)) * steps_per_epoch,
+        "output_dir":      str(tr.get("output_dir", "results")),
+        "use_wandb":       bool(tr.logging.get("use_wandb", False)),
+        "wandb_project":   str(tr.logging.get("project", "task-cond-diffusion")),
+        "wandb_run_name":  tr.logging.get("run_name", None),
+        "amp":             str(tr.get("mixed_precision", "no")) != "no",
+        "ema_decay":       float(cfg.model.ema.get("decay", 0.9999))
+                           if cfg.model.get("ema", {}).get("enabled", True) else 0.0,
+        "resume":          tr.get("resume_from", None),
+        "early_stopping":  bool(es.get("enabled", False)),
+        "patience":        int(es.get("patience", 30)),
+        "save_top_k":      int(tr.checkpointing.get("save_top_k", 5)),
     })
 
 

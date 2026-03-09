@@ -150,7 +150,9 @@ class Trainer:
         self.save_every: int   = int(cfg.get("save_every",  5_000))
         self.val_every:  int   = int(cfg.get("val_every",   1_000))
         self.output_dir: Path  = Path(str(cfg.get("output_dir", "results")))
-        self.use_wandb:  bool  = bool(cfg.get("use_wandb",  False))
+        self.use_wandb:     bool       = bool(cfg.get("use_wandb",  False))
+        self.wandb_project: str        = str(cfg.get("wandb_project", "task-cond-diffusion"))
+        self.wandb_run_name: str | None = cfg.get("wandb_run_name", None)
         self.use_amp:    bool  = bool(cfg.get("amp",        True))
         self.ema_decay:  float = float(cfg.get("ema_decay", 0.9999))
         self.resume_path: str | None = cfg.get("resume", None)
@@ -205,6 +207,21 @@ class Trainer:
         """Run the full training loop up to ``max_steps`` (or early stop)."""
         if self.resume_path:
             self._load_checkpoint(self.resume_path)
+
+        # ── WandB init ────────────────────────────────────────────────
+        if self.use_wandb and self._wandb is not None:
+            self._wandb.init(
+                project  = self.wandb_project,
+                name     = self.wandb_run_name,
+                resume   = "allow",
+                config   = {
+                    "max_steps":      self.max_steps,
+                    "ema_decay":      self.ema_decay,
+                    "early_stopping": self.early_stopping,
+                    "patience":       self.patience,
+                    "grad_clip":      self.grad_clip,
+                },
+            )
 
         self.model.train()
         data_iter   = iter(self.train_loader)
@@ -314,6 +331,8 @@ class Trainer:
         self._save_checkpoint(self.global_step)
         if _RICH:
             self._print_final_summary(stop_early)
+        if self.use_wandb and self._wandb is not None:
+            self._wandb.finish()
 
     # ------------------------------------------------------------------
     # Single training step
