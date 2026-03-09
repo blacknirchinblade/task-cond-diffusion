@@ -426,8 +426,16 @@ class Trainer:
     # Checkpointing
     # ------------------------------------------------------------------
 
+    # How many periodic step_*.pt checkpoints to keep on disk (rolling window).
+    # Each full checkpoint is ~3 GB; keeping 2 caps periodic storage at ~6 GB.
+    _MAX_PERIODIC_CKPTS: int = 2
+
     def _save_checkpoint(self, step: int) -> None:
-        """Save model, optimiser, EMA, and scheduler state."""
+        """Save full training state (model + optimiser + EMA + scheduler).
+
+        Keeps only the last ``_MAX_PERIODIC_CKPTS`` periodic checkpoints on
+        disk to prevent filling the drive.
+        """
         ckpt_dir  = self.output_dir / "checkpoints"
         ckpt_dir.mkdir(parents=True, exist_ok=True)
         ckpt_path = ckpt_dir / f"step_{step:08d}.pt"
@@ -445,6 +453,15 @@ class Trainer:
             state["scaler_state"] = self.scaler.state_dict()
 
         torch.save(state, ckpt_path)
+
+        # Rolling window: delete oldest periodic checkpoints beyond the limit
+        periodic = sorted(ckpt_dir.glob("step_????????.pt"))
+        for old in periodic[: -self._MAX_PERIODIC_CKPTS]:
+            try:
+                old.unlink()
+                logger.info("Removed old checkpoint: %s", old.name)
+            except FileNotFoundError:
+                pass
 
         # Keep a "latest" symlink
         latest = ckpt_dir / "latest.pt"
