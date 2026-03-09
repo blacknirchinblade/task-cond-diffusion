@@ -60,6 +60,52 @@ logging.basicConfig(
 )
 logger = logging.getLogger("train")
 
+# ── Rich (optional) ──────────────────────────────────────────────────────────
+try:
+    from rich.console import Console
+    from rich.panel import Panel
+    from rich.table import Table
+    _console = Console(highlight=False)
+    _RICH = True
+except ImportError:
+    _console = None
+    _RICH = False
+
+
+def _rich_panel(cfg: DictConfig, train_loader, max_steps: int, device: torch.device) -> None:
+    """Print a startup config summary panel using Rich."""
+    if not _RICH:
+        return
+    tr = cfg.training
+    table = Table.grid(padding=(0, 2))
+    table.add_column(style="bold cyan", justify="right")
+    table.add_column(style="white")
+
+    table.add_row("experiment",    str(cfg.get("experiment", {}).get("name", "—")))
+    table.add_row("device",        str(device))
+    table.add_row("max steps",     f"{max_steps:,}")
+    table.add_row("num epochs",    str(tr.get("num_epochs", "?")))
+    table.add_row("steps/epoch",   str(len(train_loader)))
+    table.add_row("batch size",    str(tr.get("dataloader", {}).get("batch_size",
+                                   cfg.dataset.get("dataloader", {}).get("batch_size", "?"))))
+    table.add_row("optimizer",     str(tr.optimizer.get("name", "adamw")))
+    table.add_row("lr",            str(tr.optimizer.get("lr", 1e-4)))
+    table.add_row("warmup steps",  str(tr.scheduler.get("warmup_steps", 5000)))
+    table.add_row("min lr",        str(tr.scheduler.get("min_lr", 1e-6)))
+    table.add_row("early stop",    str(tr.early_stopping.get("enabled", False))
+                                   + f"  patience={tr.early_stopping.get('patience', 30)}")
+    table.add_row("EMA decay",     str(cfg.model.get("ema", {}).get("decay", 0.9999)))
+    table.add_row("AMP",           str(tr.get("mixed_precision", "no") != "no"))
+    table.add_row("output dir",    str(tr.get("output_dir", "results")))
+
+    _console.print(
+        Panel(
+            table,
+            title="[bold magenta]TaskCondDiffusion  —  exp02_multitask[/bold magenta]",
+            border_style="magenta",
+        )
+    )
+
 
 # ---------------------------------------------------------------------------
 # Config helpers
@@ -130,28 +176,37 @@ def _build_dataloader(cfg: DictConfig, split: str):
     return build_dataloader(bld_cfg, split=split, dataset=dataset, collate_fn=restoration_collate)
 
 
-def _build_trainer_cfg(cfg: DictConfig) -> DictConfig:
+def _build_trainer_cfg(cfg: DictConfig, steps_per_epoch: int) -> DictConfig:
     """Extract / translate the Trainer-specific config node."""
-    tr = cfg.training
-    sched_cfg = tr.get("scheduler", {})
-    max_steps = tr.get("max_steps")
+    tr        = cfg.training
+    num_epochs = int(tr.get("num_epochs", 500))
+    max_steps  = tr.get("max_steps")
     if max_steps is None:
-        # Approximate: num_epochs × (arbitrary estimate of 1000 steps/epoch)
-        max_steps = int(tr.get("num_epochs", 500)) * 1000
-        logger.info("max_steps not set; estimated as %d", max_steps)
+        max_steps = num_epochs * steps_per_epoch
+        logger.info(
+            "max_steps computed from %d epochs × %d steps/epoch = %d",
+            num_epochs, steps_per_epoch, max_steps,
+        )
+    else:
+        max_steps = int(max_steps)
+
+    es = tr.get("early_stopping", {})
 
     return OmegaConf.create({
-        "max_steps":   int(max_steps),
-        "grad_clip":   float(tr.optimizer.get("gradient_clip_norm", 1.0)),
-        "log_every":   int(tr.logging.get("log_every_n_steps", 50)),
-        "save_every":  int(tr.checkpointing.get("save_every_n_epochs", 10)) * 1000,
-        "val_every":   int(tr.validation.get("every_n_epochs", 5)) * 1000,
-        "output_dir":  str(tr.get("output_dir", "results")),
-        "use_wandb":   bool(tr.logging.get("use_wandb", False)),
-        "amp":         str(tr.get("mixed_precision", "no")) != "no",
-        "ema_decay":   float(cfg.model.ema.get("decay", 0.9999))
-                       if cfg.model.get("ema", {}).get("enabled", True) else 0.0,
-        "resume":      tr.get("resume_from", None),
+        "max_steps":     max_steps,
+        "grad_clip":     float(tr.optimizer.get("gradient_clip_norm", 1.0)),
+        "log_every":     int(tr.logging.get("log_every_n_steps", 50)),
+        "save_every":    int(tr.checkpointing.get("save_every_n_epochs", 10)) * steps_per_epoch,
+        "val_every":     int(tr.validation.get("every_n_epochs", 5)) * steps_per_epoch,
+        "output_dir":    str(tr.get("output_dir", "results")),
+        "use_wandb":     bool(tr.logging.get("use_wandb", False)),
+        "amp":           str(tr.get("mixed_precision", "no")) != "no",
+        "ema_decay":     float(cfg.model.ema.get("decay", 0.9999))
+                         if cfg.model.get("ema", {}).get("enabled", True) else 0.0,
+        "resume":        tr.get("resume_from", None),
+        "early_stopping": bool(es.get("enabled", False)),
+        "patience":      int(es.get("patience", 30)),
+        "save_top_k":    int(tr.checkpointing.get("save_top_k", 5)),
     })
 
 
@@ -209,22 +264,29 @@ def main() -> None:
     loss_fn = build_loss(loss_cfg)
     logger.info("Loss: %s", loss_fn)
 
-    # ── Optimizer + Scheduler ─────────────────────────────────────────
-    optimizer  = _build_optimizer(model, cfg)
-    trainer_cfg = _build_trainer_cfg(cfg)
-    sched_cfg   = OmegaConf.create({
-        "type":              "warmup_cosine",
-        "num_warmup_steps":  int(cfg.training.scheduler.get("warmup_steps", 5000)),
-        "num_training_steps": int(trainer_cfg.max_steps),
-    })
-    scheduler = build_scheduler(optimizer, sched_cfg)
-
     # ── Datasets ──────────────────────────────────────────────────────
     train_loader = _build_dataloader(cfg, "train")
     val_loader   = _build_dataloader(cfg, "val")
     if train_loader is None:
         logger.error("Could not build training DataLoader. Exiting.")
         sys.exit(1)
+
+    # ── Optimizer + Scheduler ─────────────────────────────────────────
+    optimizer    = _build_optimizer(model, cfg)
+    trainer_cfg  = _build_trainer_cfg(cfg, steps_per_epoch=len(train_loader))
+    min_lr_ratio = float(cfg.training.scheduler.get("min_lr", 1e-6)) / float(
+        cfg.training.optimizer.get("lr", 1e-4)
+    )
+    sched_cfg = OmegaConf.create({
+        "type":               "warmup_cosine",
+        "num_warmup_steps":   int(cfg.training.scheduler.get("warmup_steps", 5000)),
+        "num_training_steps": int(trainer_cfg.max_steps),
+        "min_lr_ratio":       float(min_lr_ratio),
+    })
+    scheduler = build_scheduler(optimizer, sched_cfg)
+
+    # ── Rich banner ───────────────────────────────────────────────────
+    _rich_panel(cfg, train_loader, int(trainer_cfg.max_steps), device)
 
     # ── Trainer ───────────────────────────────────────────────────────
     trainer = Trainer(

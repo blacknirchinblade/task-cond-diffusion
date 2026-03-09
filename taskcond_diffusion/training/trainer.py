@@ -5,12 +5,13 @@ Main Trainer for task-conditioned diffusion restoration.
 
 Handles:
 - Single-GPU and multi-GPU (DDP) training
-- Mixed-precision via ``torch.cuda.amp``
+- Mixed-precision via ``torch.amp`` (fp16 / bf16)
 - EMA weight tracking
 - Cosine warmup LR scheduling
-- WandB logging (optional — enabled via ``cfg.training.use_wandb=True``)
-- Checkpoint save / resume
-- Rich / tqdm progress display
+- Early stopping on validation loss
+- Best-model checkpoint saving
+- WandB logging (optional — enabled via ``cfg.use_wandb=True``)
+- Rich progress display (professional terminal UI)
 
 Training objective
 ------------------
@@ -37,13 +38,16 @@ Public API::
 from __future__ import annotations
 
 import logging
+import math
 import os
+import shutil
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import torch
 import torch.nn as nn
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig
 from torch.optim import Optimizer
 from torch.optim.lr_scheduler import LambdaLR
 from torch.utils.data import DataLoader
@@ -53,50 +57,69 @@ from taskcond_diffusion.training.ema import EMAModel
 logger = logging.getLogger(__name__)
 
 
+# ---------------------------------------------------------------------------
+# Rich helpers (graceful fallback when rich is not installed)
+# ---------------------------------------------------------------------------
+
+try:
+    from rich.console import Console
+    from rich.panel import Panel
+    from rich.progress import (
+        BarColumn,
+        MofNCompleteColumn,
+        Progress,
+        SpinnerColumn,
+        TaskProgressColumn,
+        TextColumn,
+        TimeElapsedColumn,
+        TimeRemainingColumn,
+    )
+    from rich.table import Table
+    from rich.text import Text
+    _RICH = True
+except ImportError:
+    _RICH = False
+
+_console: Any = Console(highlight=False) if _RICH else None
+
+
+def _rich_print(msg: str) -> None:
+    if _RICH and _console is not None:
+        _console.print(msg)
+    else:
+        print(msg)
+
+
+# ---------------------------------------------------------------------------
+# Trainer
+# ---------------------------------------------------------------------------
+
 class Trainer:
     """Task-conditioned diffusion training loop.
 
     Parameters
     ----------
     cfg : DictConfig
-        Training config node (``training`` section of the main config).
-        Expected keys:
+        Training config node. Expected keys:
 
-        - ``max_steps``   : int  (default 100 000)
-        - ``grad_clip``   : float (default 1.0, 0 = disabled)
-        - ``log_every``   : int  (default 50)
-        - ``save_every``  : int  (default 5 000)
-        - ``val_every``   : int  (default 1 000)
-        - ``output_dir``  : str  (default ``"outputs"``)
-        - ``use_wandb``   : bool (default False)
-        - ``amp``         : bool (default True — use mixed precision)
-        - ``ema_decay``   : float (default 0.9999)
-        - ``resume``      : str | None — path to checkpoint to resume from
+        - ``max_steps``          : int  (default 100 000)
+        - ``grad_clip``          : float (default 1.0; 0 = disabled)
+        - ``log_every``          : int  (default 50)
+        - ``save_every``         : int  (default 5 000)
+        - ``val_every``          : int  (default 1 000)
+        - ``output_dir``         : str  (default ``"results"``)
+        - ``use_wandb``          : bool (default False)
+        - ``amp``                : bool (default True)
+        - ``ema_decay``          : float (default 0.9999)
+        - ``resume``             : str | None
+        - ``early_stopping``     : bool (default False)
+        - ``patience``           : int  (default 30; validation checks)
+        - ``save_top_k``         : int  (default 5)
 
-    model : nn.Module
-        UNet model (``TaskCondUNet``).
-    diffusion : object
-        ``GaussianDiffusion`` instance with a ``q_sample(x_start, t, noise)``
-        method and ``num_timesteps`` attribute.
-    loss_fn : nn.Module
-        Loss function (e.g. ``CombinedLoss``).
-    optimizer : Optimizer
-        Configured optimiser.
-    train_loader : DataLoader
-        Training data loader (all tasks, random sampling).
-    val_loader : DataLoader | None
-        Optional validation data loader.
-    scheduler : LambdaLR | None
-        LR scheduler; stepped once per training step.
-    ema : EMAModel | None
-        Pre-constructed EMA tracker.  If ``None`` and ``cfg.ema_decay > 0``,
-        one is created automatically.
-
-    Example
-    -------
-    >>> trainer = Trainer(cfg.training, model, diffusion, loss_fn,
-    ...                   optimizer, train_loader)
-    >>> trainer.train()
+    model, diffusion, loss_fn, optimizer, train_loader : standard components.
+    val_loader   : optional validation DataLoader.
+    scheduler    : optional LR scheduler (stepped each training step).
+    ema          : optional pre-built EMAModel (else auto-created from ema_decay).
     """
 
     def __init__(
@@ -111,26 +134,34 @@ class Trainer:
         scheduler: LambdaLR | None = None,
         ema: EMAModel | None = None,
     ) -> None:
-        self.cfg = cfg
-        self.model = model
-        self.diffusion = diffusion
-        self.loss_fn = loss_fn
-        self.optimizer = optimizer
+        self.cfg          = cfg
+        self.model        = model
+        self.diffusion    = diffusion
+        self.loss_fn      = loss_fn
+        self.optimizer    = optimizer
         self.train_loader = train_loader
-        self.val_loader = val_loader
-        self.scheduler = scheduler
+        self.val_loader   = val_loader
+        self.scheduler    = scheduler
 
         # ── Hyper-parameters ──────────────────────────────────────────
-        self.max_steps: int     = int(cfg.get("max_steps", 100_000))
-        self.grad_clip: float   = float(cfg.get("grad_clip", 1.0))
-        self.log_every: int     = int(cfg.get("log_every", 50))
-        self.save_every: int    = int(cfg.get("save_every", 5_000))
-        self.val_every: int     = int(cfg.get("val_every", 1_000))
-        self.output_dir: Path   = Path(str(cfg.get("output_dir", "outputs")))
-        self.use_wandb: bool    = bool(cfg.get("use_wandb", False))
-        self.use_amp: bool      = bool(cfg.get("amp", True))
-        self.ema_decay: float   = float(cfg.get("ema_decay", 0.9999))
+        self.max_steps:  int   = int(cfg.get("max_steps",   100_000))
+        self.grad_clip:  float = float(cfg.get("grad_clip", 1.0))
+        self.log_every:  int   = int(cfg.get("log_every",   50))
+        self.save_every: int   = int(cfg.get("save_every",  5_000))
+        self.val_every:  int   = int(cfg.get("val_every",   1_000))
+        self.output_dir: Path  = Path(str(cfg.get("output_dir", "results")))
+        self.use_wandb:  bool  = bool(cfg.get("use_wandb",  False))
+        self.use_amp:    bool  = bool(cfg.get("amp",        True))
+        self.ema_decay:  float = float(cfg.get("ema_decay", 0.9999))
         self.resume_path: str | None = cfg.get("resume", None)
+
+        # ── Early stopping ────────────────────────────────────────────
+        self.early_stopping: bool = bool(cfg.get("early_stopping", False))
+        self.patience:       int  = int(cfg.get("patience", 30))
+        self.save_top_k:     int  = int(cfg.get("save_top_k", 5))
+        self._best_val_loss: float = math.inf
+        self._patience_counter: int = 0
+        self._top_k_checkpoints: list[tuple[float, Path]] = []  # (val_loss, path)
 
         # ── Device ────────────────────────────────────────────────────
         self.device = next(model.parameters()).device
@@ -144,9 +175,13 @@ class Trainer:
             self.ema = None
 
         # ── Mixed precision ───────────────────────────────────────────
-        self.scaler: torch.cuda.amp.GradScaler | None = None
+        self.scaler: Any = None
         if self.use_amp and self.device.type == "cuda":
-            self.scaler = torch.cuda.amp.GradScaler()
+            try:
+                self.scaler = torch.amp.GradScaler("cuda")
+            except TypeError:
+                # torch < 2.3 fallback
+                self.scaler = torch.cuda.amp.GradScaler()  # type: ignore[attr-defined]
 
         # ── WandB (optional) ──────────────────────────────────────────
         self._wandb = None
@@ -155,15 +190,8 @@ class Trainer:
                 import wandb  # type: ignore
                 self._wandb = wandb
             except ImportError:
-                logger.warning("use_wandb=True but 'wandb' is not installed. Disabling.")
+                logger.warning("use_wandb=True but 'wandb' not installed. Disabling.")
                 self.use_wandb = False
-
-        # ── Progress display ──────────────────────────────────────────
-        try:
-            from tqdm import tqdm  # type: ignore
-            self._tqdm = tqdm
-        except ImportError:
-            self._tqdm = None
 
         # ── State ─────────────────────────────────────────────────────
         self.global_step: int = 0
@@ -174,75 +202,133 @@ class Trainer:
     # ------------------------------------------------------------------
 
     def train(self) -> None:
-        """Run the full training loop up to ``max_steps``."""
+        """Run the full training loop up to ``max_steps`` (or early stop)."""
         if self.resume_path:
             self._load_checkpoint(self.resume_path)
 
         self.model.train()
-        data_iter = iter(self.train_loader)
+        data_iter   = iter(self.train_loader)
+        stop_early  = False
 
-        pbar = (
-            self._tqdm(total=self.max_steps, initial=self.global_step, desc="Training")
-            if self._tqdm is not None
-            else None
-        )
+        if _RICH:
+            self._print_startup_banner()
 
-        while self.global_step < self.max_steps:
-            try:
-                batch = next(data_iter)
-            except StopIteration:
-                data_iter = iter(self.train_loader)
-                batch = next(data_iter)
+        progress = self._make_progress()
 
-            metrics = self._train_step(batch)
-            self.global_step += 1
+        with progress:
+            task_id = (
+                progress.add_task(
+                    "[cyan]Training",
+                    total=self.max_steps,
+                    completed=self.global_step,
+                )
+                if _RICH else None
+            )
 
-            if pbar is not None:
-                pbar.update(1)
-                pbar.set_postfix(loss=f"{metrics['loss']:.4f}")
+            while self.global_step < self.max_steps and not stop_early:
+                # ── fetch next batch (cycle dataloader) ───────────────
+                try:
+                    batch = next(data_iter)
+                except StopIteration:
+                    data_iter = iter(self.train_loader)
+                    batch     = next(data_iter)
 
-            if self.global_step % self.log_every == 0:
-                self._log(metrics, self.global_step)
+                metrics          = self._train_step(batch)
+                self.global_step += 1
 
-            if self.val_loader is not None and self.global_step % self.val_every == 0:
-                val_metrics = self._validate()
-                self._log(val_metrics, self.global_step, prefix="val")
+                # ── progress bar update ───────────────────────────────
+                if _RICH and task_id is not None:
+                    progress.update(
+                        task_id,
+                        advance=1,
+                        description=(
+                            f"[cyan]Step {self.global_step:>7d}  "
+                            f"[bold white]loss=[yellow]{metrics['loss']:.4f}[/yellow]  "
+                            f"lr=[green]{metrics['lr']:.2e}[/green]"
+                        ),
+                    )
+                else:
+                    if self.global_step % self.log_every == 0:
+                        print(
+                            f"[step {self.global_step}]"
+                            f" loss={metrics['loss']:.4f}"
+                            f" lr={metrics['lr']:.2e}"
+                        )
 
-            if self.global_step % self.save_every == 0:
-                self._save_checkpoint(self.global_step)
+                # ── structured log (every log_every steps) ────────────
+                if self.global_step % self.log_every == 0:
+                    self._log(metrics, self.global_step)
 
-        # Final checkpoint
+                # ── validation ────────────────────────────────────────
+                if (
+                    self.val_loader is not None
+                    and self.global_step % self.val_every == 0
+                ):
+                    val_metrics  = self._validate()
+                    self._log(val_metrics, self.global_step, prefix="val")
+                    val_loss     = val_metrics["loss"]
+
+                    # best-model checkpoint
+                    if val_loss < self._best_val_loss:
+                        self._best_val_loss = val_loss
+                        self._patience_counter = 0
+                        self._save_best_checkpoint()
+                        if _RICH:
+                            _rich_print(
+                                f"[bold green]  New best val loss: {val_loss:.5f}  "
+                                f"(step {self.global_step})[/bold green]"
+                            )
+                    else:
+                        self._patience_counter += 1
+                        if _RICH:
+                            _rich_print(
+                                f"[dim]  val loss {val_loss:.5f}  "
+                                f"patience {self._patience_counter}/{self.patience}[/dim]"
+                            )
+
+                    # top-k checkpoint management
+                    self._maybe_save_top_k(val_loss, self.global_step)
+
+                    # early stopping check
+                    if (
+                        self.early_stopping
+                        and self._patience_counter >= self.patience
+                    ):
+                        if _RICH:
+                            _rich_print(
+                                f"[bold red]Early stopping triggered after "
+                                f"{self._patience_counter} val checks without "
+                                f"improvement.[/bold red]"
+                            )
+                        else:
+                            logger.info(
+                                "Early stopping triggered at step %d", self.global_step
+                            )
+                        stop_early = True
+
+                # ── periodic checkpoint ───────────────────────────────
+                if self.global_step % self.save_every == 0:
+                    self._save_checkpoint(self.global_step)
+
+        # ── final checkpoint ──────────────────────────────────────────
         self._save_checkpoint(self.global_step)
-        if pbar is not None:
-            pbar.close()
+        if _RICH:
+            self._print_final_summary(stop_early)
 
     # ------------------------------------------------------------------
     # Single training step
     # ------------------------------------------------------------------
 
     def _train_step(self, batch: dict[str, Any]) -> dict[str, float]:
-        """Run one forward-backward-update step.
-
-        Parameters
-        ----------
-        batch : dict
-            Batch from ``restoration_collate`` with keys
-            ``"input"`` (degraded), ``"target"`` (clean),
-            ``"task_id"`` (long tensor).
-
-        Returns
-        -------
-        dict[str, float]
-            Metrics dict with at least ``"loss"`` and ``"lr"``.
-        """
-        condition = batch["input"].to(self.device, non_blocking=True)
+        """Run one forward-backward-update step."""
+        condition = batch["input"].to(self.device,  non_blocking=True)
         target    = batch["target"].to(self.device, non_blocking=True)
         task_id   = batch["task_id"].to(self.device, non_blocking=True)
 
-        B = target.shape[0]
-        t = torch.randint(0, self.diffusion.num_timesteps, (B,), device=self.device)
+        B     = target.shape[0]
+        t     = torch.randint(0, self.diffusion.num_timesteps, (B,), device=self.device)
         noise = torch.randn_like(target)
-        x_t = self.diffusion.q_sample(x_start=target, t=t, noise=noise)
+        x_t   = self.diffusion.q_sample(x_start=target, t=t, noise=noise)
 
         # Channel-concatenate degraded image + noisy target → 6-ch input
         x_input = torch.cat([condition, x_t], dim=1)
@@ -250,7 +336,11 @@ class Trainer:
         self.optimizer.zero_grad(set_to_none=True)
 
         if self.scaler is not None:
-            with torch.cuda.amp.autocast():
+            try:
+                ctx = torch.amp.autocast("cuda")
+            except TypeError:
+                ctx = torch.cuda.amp.autocast()  # type: ignore[attr-defined]
+            with ctx:
                 pred = self.model(x_input, t, task_id=task_id)
                 loss = self.loss_fn(pred, noise)
             self.scaler.scale(loss).backward()
@@ -282,45 +372,44 @@ class Trainer:
 
     @torch.no_grad()
     def _validate(self) -> dict[str, float]:
-        """Run one epoch of validation and return average loss."""
+        """Run one pass over val_loader, return average loss."""
         self.model.eval()
         total_loss = 0.0
-        n_batches = 0
+        n_batches  = 0
 
-        eval_fn = (
+        ctx_fn = (
             lambda: self.ema.average_parameters(self.model)
             if self.ema is not None
             else _null_context()
         )
 
-        with eval_fn():
+        with ctx_fn():
             for batch in self.val_loader:
-                condition = batch["input"].to(self.device, non_blocking=True)
+                condition = batch["input"].to(self.device,  non_blocking=True)
                 target    = batch["target"].to(self.device, non_blocking=True)
                 task_id   = batch["task_id"].to(self.device, non_blocking=True)
 
-                B = target.shape[0]
-                t = torch.randint(0, self.diffusion.num_timesteps, (B,), device=self.device)
+                B     = target.shape[0]
+                t     = torch.randint(0, self.diffusion.num_timesteps, (B,), device=self.device)
                 noise = torch.randn_like(target)
-                x_t = self.diffusion.q_sample(x_start=target, t=t, noise=noise)
+                x_t   = self.diffusion.q_sample(x_start=target, t=t, noise=noise)
                 x_input = torch.cat([condition, x_t], dim=1)
 
-                pred = self.model(x_input, t, task_id=task_id)
-                loss = self.loss_fn(pred, noise)
+                pred  = self.model(x_input, t, task_id=task_id)
+                loss  = self.loss_fn(pred, noise)
                 total_loss += loss.item()
-                n_batches += 1
+                n_batches  += 1
 
         self.model.train()
-        avg_loss = total_loss / max(1, n_batches)
-        return {"loss": avg_loss}
+        return {"loss": total_loss / max(1, n_batches)}
 
     # ------------------------------------------------------------------
     # Checkpointing
     # ------------------------------------------------------------------
 
     def _save_checkpoint(self, step: int) -> None:
-        """Save model, optimiser, EMA, and scheduler state to disk."""
-        ckpt_dir = self.output_dir / "checkpoints"
+        """Save model, optimiser, EMA, and scheduler state."""
+        ckpt_dir  = self.output_dir / "checkpoints"
         ckpt_dir.mkdir(parents=True, exist_ok=True)
         ckpt_path = ckpt_dir / f"step_{step:08d}.pt"
 
@@ -338,16 +427,62 @@ class Trainer:
 
         torch.save(state, ckpt_path)
 
-        # Keep a "latest" symlink for easy resumption
+        # Keep a "latest" symlink
         latest = ckpt_dir / "latest.pt"
         if latest.exists() or latest.is_symlink():
             latest.unlink()
         try:
             latest.symlink_to(ckpt_path.name)
         except OSError:
-            pass  # symlinks may not be supported on all filesystems
+            pass
 
         logger.info("Saved checkpoint: %s", ckpt_path)
+
+    def _save_best_checkpoint(self) -> None:
+        """Overwrite ``best_model.pt`` with current EMA (or raw) weights."""
+        ckpt_dir = self.output_dir / "checkpoints"
+        ckpt_dir.mkdir(parents=True, exist_ok=True)
+        best_path = ckpt_dir / "best_model.pt"
+
+        state: dict[str, Any] = {
+            "step":        self.global_step,
+            "val_loss":    self._best_val_loss,
+            "model_state": self.model.state_dict(),
+        }
+        if self.ema is not None:
+            state["ema_state"] = self.ema.state_dict()
+
+        torch.save(state, best_path)
+        logger.info(
+            "Saved best model (val_loss=%.5f): %s", self._best_val_loss, best_path
+        )
+
+    def _maybe_save_top_k(self, val_loss: float, step: int) -> None:
+        """Keep the top-k checkpoints by validation loss (lowest = best)."""
+        if self.save_top_k <= 0:
+            return
+
+        ckpt_dir  = self.output_dir / "checkpoints"
+        ckpt_path = ckpt_dir / f"topk_step_{step:08d}_loss{val_loss:.5f}.pt"
+
+        state: dict[str, Any] = {
+            "step":        step,
+            "val_loss":    val_loss,
+            "model_state": self.model.state_dict(),
+        }
+        if self.ema is not None:
+            state["ema_state"] = self.ema.state_dict()
+        torch.save(state, ckpt_path)
+
+        self._top_k_checkpoints.append((val_loss, ckpt_path))
+        # Sort ascending (lower loss = better) and prune extras
+        self._top_k_checkpoints.sort(key=lambda x: x[0])
+        while len(self._top_k_checkpoints) > self.save_top_k:
+            _, remove_path = self._top_k_checkpoints.pop()  # worst (highest loss)
+            try:
+                remove_path.unlink()
+            except FileNotFoundError:
+                pass
 
     def _load_checkpoint(self, path: str | Path) -> None:
         """Load training state from a checkpoint file."""
@@ -378,19 +513,73 @@ class Trainer:
     ) -> None:
         """Log metrics to stdout and optionally WandB."""
         tagged = {f"{prefix}/{k}": v for k, v in metrics.items()}
-        msg = "  ".join(f"{k}={v:.5f}" for k, v in tagged.items())
+        msg    = "  ".join(f"{k}={v:.5f}" for k, v in tagged.items())
         logger.info("[step %d] %s", step, msg)
 
         if self.use_wandb and self._wandb is not None:
             self._wandb.log(tagged, step=step)
 
+    # ------------------------------------------------------------------
+    # Rich UI helpers
+    # ------------------------------------------------------------------
+
+    def _make_progress(self) -> Any:
+        """Return a Rich Progress bar (or a no-op context if rich absent)."""
+        if not _RICH:
+            return _null_context()
+
+        return Progress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            BarColumn(bar_width=30),
+            TaskProgressColumn(),
+            MofNCompleteColumn(),
+            TimeElapsedColumn(),
+            TimeRemainingColumn(),
+            console=_console,
+            refresh_per_second=4,
+            transient=False,
+        )
+
+    def _print_startup_banner(self) -> None:
+        """Print a Rich panel summarising the training run."""
+        table = Table.grid(padding=(0, 2))
+        table.add_column(style="bold cyan", justify="right")
+        table.add_column(style="white")
+
+        table.add_row("max steps",    f"{self.max_steps:,}")
+        table.add_row("device",       str(self.device))
+        table.add_row("AMP",          str(self.scaler is not None))
+        table.add_row("EMA decay",    str(self.ema_decay) if self.ema else "disabled")
+        table.add_row("log every",    f"{self.log_every} steps")
+        table.add_row("val every",    f"{self.val_every} steps")
+        table.add_row("save every",   f"{self.save_every} steps")
+        table.add_row("save top-k",   str(self.save_top_k))
+        table.add_row("early stop",   f"{self.early_stopping} (patience={self.patience})")
+        table.add_row("output dir",   str(self.output_dir))
+
+        _rich_print(
+            Panel(table, title="[bold magenta]TaskCondDiffusion Training[/bold magenta]",
+                  border_style="magenta")
+        )
+
+    def _print_final_summary(self, stopped_early: bool) -> None:
+        """Print final training summary."""
+        status = (
+            "[bold red]early stopping[/bold red]"
+            if stopped_early
+            else "[bold green]completed[/bold green]"
+        )
+        _rich_print(
+            f"\n[bold]Training {status}[/bold]  "
+            f"steps={self.global_step:,}  "
+            f"best_val_loss={self._best_val_loss:.5f}"
+        )
+
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-from contextlib import contextmanager
-
 
 @contextmanager
 def _null_context():

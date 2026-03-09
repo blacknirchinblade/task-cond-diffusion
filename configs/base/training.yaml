@@ -7,8 +7,8 @@
 training:
   # ── General ──────────────────────────────────────────────────────────────────
   seed: 42
-  num_epochs: 500                       # Full training budget (no limitation)
-  max_steps: null                       # If set, overrides num_epochs
+  num_epochs: 1000                      # Max training budget; early stopping exits sooner
+  max_steps: null                       # If set, overrides num_epochs × steps_per_epoch
   resume_from: null                     # Path to checkpoint to resume from
   output_dir: "results"
 
@@ -63,7 +63,7 @@ training:
 
   # ── Early Stopping ───────────────────────────────────────────────────────────
   early_stopping:
-    enabled: false                      # Disabled — full training budget
-    patience: 30
-    metric: "val/psnr"
-    mode: "max"
+    enabled: true                       # Stop when val loss stops improving
+    patience: 30                        # Val checks without improvement before stopping
+    metric: "val/loss"                  # Monitor validation loss (lower = better)
+    mode: "min"
