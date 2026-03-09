@@ -80,7 +80,7 @@ try:
 except ImportError:
     _RICH = False
 
-_console: Any = Console(highlight=False) if _RICH else None
+_console: Any = Console(highlight=False, force_terminal=True) if _RICH else None
 
 
 def _rich_print(msg: str) -> None:

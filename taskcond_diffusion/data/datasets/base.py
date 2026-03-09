@@ -242,16 +242,27 @@ class BaseRestorationDataset(Dataset, ABC):
         clean: torch.Tensor,
         degraded: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """For val/test: ensure spatial size is divisible by 8 (UNet requirement).
+        """For val/test: center-crop (or pad) to patch_size for consistent stacking.
 
-        Pads with reflection if needed, no random cropping.
+        All val images are brought to exactly (patch_size, patch_size) so
+        torch.stack in the collate function works regardless of original size.
         """
         _, H, W = clean.shape
-        pad_h = (8 - H % 8) % 8
-        pad_w = (8 - W % 8) % 8
+        ps = self.patch_size
+
+        # Pad if smaller than patch_size
+        pad_h = max(0, ps - H)
+        pad_w = max(0, ps - W)
         if pad_h > 0 or pad_w > 0:
-            clean = F.pad(clean, (0, pad_w, 0, pad_h), mode="reflect")
+            clean    = F.pad(clean,    (0, pad_w, 0, pad_h), mode="reflect")
             degraded = F.pad(degraded, (0, pad_w, 0, pad_h), mode="reflect")
+            _, H, W  = clean.shape
+
+        # Center crop to patch_size
+        top  = (H - ps) // 2
+        left = (W - ps) // 2
+        clean    = clean[:,    top:top + ps, left:left + ps]
+        degraded = degraded[:, top:top + ps, left:left + ps]
         return clean, degraded
 
     @staticmethod

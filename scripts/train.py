@@ -65,7 +65,7 @@ try:
     from rich.console import Console
     from rich.panel import Panel
     from rich.table import Table
-    _console = Console(highlight=False)
+    _console = Console(highlight=False, force_terminal=True)
     _RICH = True
 except ImportError:
     _console = None
