@@ -78,6 +78,7 @@ class GaussianDiffusion:
     def __init__(self, schedule: NoiseSchedule, cfg: DictConfig) -> None:
         self.schedule = schedule
         self.T = schedule.timesteps
+        self.num_timesteps = self.T  # alias used by trainer / sampler code
 
         self.prediction_type: str = str(cfg.get("prediction_type", "epsilon"))
         self.loss_type: str = str(cfg.get("loss_type", "mse"))
@@ -94,6 +95,19 @@ class GaussianDiffusion:
                 f"Unknown loss_type '{self.loss_type}'. "
                 f"Choose from {self.LOSS_TYPES}."
             )
+
+    # ------------------------------------------------------------------
+    # Forward process delegation
+    # ------------------------------------------------------------------
+
+    def q_sample(
+        self,
+        x_start: torch.Tensor,
+        t: torch.Tensor,
+        noise: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Delegate forward-process sampling to the noise schedule."""
+        return self.schedule.q_sample(x_start, t, noise=noise)
 
     # ------------------------------------------------------------------
     # Training interface

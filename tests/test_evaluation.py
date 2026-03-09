@@ -54,10 +54,10 @@ def _make_loader(n=4, B=2, C=3, H=16, W=16):
         def __len__(self): return n
         def __getitem__(self, i):
             return {
-                "input":   torch.rand(C, H, W),
-                "target":  torch.rand(C, H, W),
-                "task_id": i % 2,
-                "meta":    {},
+                "degraded": torch.rand(C, H, W),
+                "clean":    torch.rand(C, H, W),
+                "task_id":  i % 2,
+                "meta":     {},
             }
     return DataLoader(_DS(), batch_size=B, collate_fn=restoration_collate)
 

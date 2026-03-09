@@ -54,8 +54,8 @@ def restoration_collate(batch: list[dict[str, Any]]) -> dict[str, Any]:
         - ``"task_id"`` : ``(B,)`` long tensor
         - ``"meta"``    : dict mapping key → list of B values (``None`` if absent)
     """
-    inputs   = torch.stack([s["input"]  for s in batch], dim=0)
-    targets  = torch.stack([s["target"] for s in batch], dim=0)
+    inputs   = torch.stack([s["degraded"] for s in batch], dim=0)
+    targets  = torch.stack([s["clean"]    for s in batch], dim=0)
     task_ids = torch.tensor([s["task_id"] for s in batch], dtype=torch.long)
 
     # Collect all meta keys across the batch

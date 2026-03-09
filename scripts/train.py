@@ -94,14 +94,8 @@ def _load_config(args: argparse.Namespace) -> DictConfig:
 def _build_diffusion(cfg: DictConfig):
     """Instantiate GaussianDiffusion from diffusion config."""
     from taskcond_diffusion.diffusion import GaussianDiffusion, NoiseSchedule  # type: ignore
-    schedule = NoiseSchedule(
-        schedule   = str(cfg.diffusion.get("schedule", "cosine")),
-        timesteps  = int(cfg.diffusion.get("timesteps", 2000)),
-        beta_start = float(cfg.diffusion.get("beta_start", 1e-4)),
-        beta_end   = float(cfg.diffusion.get("beta_end", 0.02)),
-        cosine_s   = float(cfg.diffusion.get("cosine_s", 0.008)),
-    )
-    return GaussianDiffusion(schedule)
+    schedule = NoiseSchedule(cfg.diffusion)
+    return GaussianDiffusion(schedule, cfg.diffusion)
 
 
 def _build_optimizer(model: nn.Module, cfg: DictConfig) -> torch.optim.Optimizer:
@@ -131,7 +125,9 @@ def _build_dataloader(cfg: DictConfig, split: str):
         return None
 
     loader_cfg = ds_cfg.get("dataloader", {})
-    return build_dataloader(dataset, loader_cfg, collate_fn=restoration_collate)
+    loader_dict = OmegaConf.to_container(loader_cfg, resolve=True) if loader_cfg else {}
+    bld_cfg = OmegaConf.create({"loader": loader_dict})
+    return build_dataloader(bld_cfg, split=split, dataset=dataset, collate_fn=restoration_collate)
 
 
 def _build_trainer_cfg(cfg: DictConfig) -> DictConfig:
@@ -187,8 +183,9 @@ def main() -> None:
 
     # ── Diffusion ─────────────────────────────────────────────────────
     diffusion = _build_diffusion(cfg)
+    diffusion.schedule.to(device)  # move schedule tensors to training device
     logger.info("Diffusion: T=%d, schedule=%s",
-                diffusion.num_timesteps, cfg.diffusion.get("schedule"))
+                diffusion.T, cfg.diffusion.get("schedule"))
 
     # ── Loss ──────────────────────────────────────────────────────────
     loss_cfg = OmegaConf.create({

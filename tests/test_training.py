@@ -82,7 +82,7 @@ def _make_loader(n=4, B=2, C=3, H=16, W=16):
     class _DS(torch.utils.data.Dataset):
         def __len__(self): return n
         def __getitem__(self, i):
-            return {"input": inputs[i], "target": targets[i],
+            return {"degraded": inputs[i], "clean": targets[i],
                     "task_id": ids[i].item(), "meta": {}}
 
     return DataLoader(_DS(), batch_size=B, collate_fn=restoration_collate)
@@ -299,10 +299,10 @@ class TestRestorationCollate:
         if kernel_size is not None:
             meta["kernel_size"] = kernel_size
         return {
-            "input":   torch.randn(3, 16, 16),
-            "target":  torch.randn(3, 16, 16),
-            "task_id": 0,
-            "meta":    meta,
+            "degraded": torch.randn(3, 16, 16),
+            "clean":    torch.randn(3, 16, 16),
+            "task_id":  0,
+            "meta":     meta,
         }
 
     def test_stacks_inputs(self):
