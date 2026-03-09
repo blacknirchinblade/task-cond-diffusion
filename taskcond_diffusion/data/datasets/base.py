@@ -41,8 +41,11 @@ from typing import Callable
 import torch
 import torch.nn.functional as F
 from omegaconf import DictConfig
-from PIL import Image
+from PIL import Image, ImageFile
 from torch.utils.data import Dataset
+
+# Allow loading partially-written / truncated PNG/JPEG files (e.g. SID conversion artefacts)
+ImageFile.LOAD_TRUNCATED_IMAGES = True
 import torchvision.transforms.functional as TF
 
 
