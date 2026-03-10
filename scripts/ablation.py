@@ -46,6 +46,17 @@ logging.basicConfig(
 )
 logger = logging.getLogger("ablation")
 
+# ── Rich (optional) ──────────────────────────────────────────────────────────
+try:
+    from rich.console import Console
+    from rich.panel import Panel
+    from rich.table import Table
+    _console = Console(highlight=False, force_terminal=True)
+    _RICH = True
+except ImportError:
+    _console = None
+    _RICH = False
+
 
 # ---------------------------------------------------------------------------
 # Default experiment list
@@ -132,31 +143,38 @@ def _print_summary(all_results: dict[str, dict]) -> None:
         logger.warning("No results to summarise.")
         return
 
-    # Collect all metric keys
     metric_keys = sorted(set(
         k for v in all_results.values() for k in v.keys()
     ))
     top_keys = [k for k in ["psnr", "ssim"] if k in metric_keys]
     other_keys = [k for k in metric_keys if k not in top_keys]
+    display_keys = top_keys + other_keys[:6]
 
-    display_keys = top_keys + other_keys[:6]  # limit columns for readability
-    col_w = 12
-
-    header = f"{'Experiment':<25s}" + "".join(f"{k:>{col_w}}" for k in display_keys)
-    sep    = "-" * len(header)
-
-    print("\n" + sep)
-    print("ABLATION SUMMARY")
-    print(sep)
-    print(header)
-    print(sep)
-    for exp, results in sorted(all_results.items()):
-        row = f"{exp:<25s}"
+    if _RICH:
+        table = Table(title="Ablation Summary", border_style="cyan", show_lines=True)
+        table.add_column("Experiment", style="bold cyan", justify="left")
         for k in display_keys:
-            val = results.get(k, float("nan"))
-            row += f"{val:>{col_w}.4f}"
-        print(row)
-    print(sep + "\n")
+            table.add_column(k, style="white", justify="right")
+        for exp, results in sorted(all_results.items()):
+            row = [exp] + [f"{results.get(k, float('nan')):.4f}" for k in display_keys]
+            table.add_row(*row)
+        _console.print(Panel(table, border_style="magenta"))
+    else:
+        col_w = 12
+        header = f"{'Experiment':<25s}" + "".join(f"{k:>{col_w}}" for k in display_keys)
+        sep    = "-" * len(header)
+        print("\n" + sep)
+        print("ABLATION SUMMARY")
+        print(sep)
+        print(header)
+        print(sep)
+        for exp, results in sorted(all_results.items()):
+            row = f"{exp:<25s}"
+            for k in display_keys:
+                val = results.get(k, float("nan"))
+                row += f"{val:>{col_w}.4f}"
+            print(row)
+        print(sep + "\n")
 
 
 # ---------------------------------------------------------------------------

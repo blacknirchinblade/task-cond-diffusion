@@ -54,6 +54,17 @@ logging.basicConfig(
 )
 logger = logging.getLogger("failure_analysis")
 
+# ── Rich (optional) ──────────────────────────────────────────────────────────
+try:
+    from rich.console import Console
+    from rich.panel import Panel
+    from rich.table import Table
+    _console = Console(highlight=False, force_terminal=True)
+    _RICH = True
+except ImportError:
+    _console = None
+    _RICH = False
+
 
 # ---------------------------------------------------------------------------
 # Config helpers (shared with evaluate.py)
@@ -224,7 +235,7 @@ def main() -> None:
 
     # ── Load model ────────────────────────────────────────────────────
     model = build_model(cfg.model).to(device)
-    ckpt  = torch.load(args.checkpoint, map_location=device)
+    ckpt  = torch.load(args.checkpoint, map_location=device, weights_only=False)
     model.load_state_dict(ckpt["model_state"] if "model_state" in ckpt else ckpt)
     logger.info("Loaded: %s", args.checkpoint)
 
@@ -258,13 +269,22 @@ def main() -> None:
     results   = evaluator.evaluate()
 
     # ── Print summary ─────────────────────────────────────────────────
-    print("\n" + "=" * 55)
-    print("FAILURE ANALYSIS — EVALUATION SUMMARY")
-    print("=" * 55)
-    for k, v in sorted(results.items()):
-        if isinstance(v, float):
-            print(f"  {k:<35s}: {v:.4f}")
-    print("=" * 55)
+    if _RICH:
+        table = Table(title="Failure Analysis — Evaluation Summary", border_style="cyan", show_lines=True)
+        table.add_column("Metric", style="bold cyan", justify="left")
+        table.add_column("Value", style="bold white", justify="right")
+        for k, v in sorted(results.items()):
+            if isinstance(v, float):
+                table.add_row(k, f"{v:.4f}")
+        _console.print(Panel(table, border_style="magenta"))
+    else:
+        print("\n" + "=" * 55)
+        print("FAILURE ANALYSIS — EVALUATION SUMMARY")
+        print("=" * 55)
+        for k, v in sorted(results.items()):
+            if isinstance(v, float):
+                print(f"  {k:<35s}: {v:.4f}")
+        print("=" * 55)
 
     # Save results JSON
     with (output_dir / "eval_results.json").open("w") as f:
@@ -332,7 +352,10 @@ def main() -> None:
             )
 
     logger.info("Failure analysis complete. Output: %s", output_dir)
-    print(f"\nAll outputs saved to: {output_dir}/")
+    if _RICH:
+        _console.print(f"\n[bold green]All outputs saved to:[/bold green] {output_dir}/")
+    else:
+        print(f"\nAll outputs saved to: {output_dir}/")
 
 
 if __name__ == "__main__":

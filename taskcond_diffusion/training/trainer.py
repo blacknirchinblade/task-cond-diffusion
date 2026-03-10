@@ -153,9 +153,11 @@ class Trainer:
         self.use_wandb:     bool       = bool(cfg.get("use_wandb",  False))
         self.wandb_project: str        = str(cfg.get("wandb_project", "task-cond-diffusion"))
         self.wandb_run_name: str | None = cfg.get("wandb_run_name", None)
-        self.use_amp:    bool  = bool(cfg.get("amp",        True))
+        self.amp_dtype:  str   = str(cfg.get("amp_dtype", "bf16"))
+        self.use_amp:    bool  = self.amp_dtype != "no"
         self.ema_decay:  float = float(cfg.get("ema_decay", 0.9999))
         self.resume_path: str | None = cfg.get("resume", None)
+        self.grad_accum_steps: int = int(cfg.get("grad_accum_steps", 1))
 
         # ── Early stopping ────────────────────────────────────────────
         self.early_stopping: bool = bool(cfg.get("early_stopping", False))
@@ -178,12 +180,17 @@ class Trainer:
 
         # ── Mixed precision ───────────────────────────────────────────
         self.scaler: Any = None
+        self._autocast_dtype: torch.dtype | None = None
         if self.use_amp and self.device.type == "cuda":
-            try:
-                self.scaler = torch.amp.GradScaler("cuda")
-            except TypeError:
-                # torch < 2.3 fallback
-                self.scaler = torch.cuda.amp.GradScaler()  # type: ignore[attr-defined]
+            if self.amp_dtype == "bf16":
+                self._autocast_dtype = torch.bfloat16
+                # bf16 has fp32-range exponents — no GradScaler needed
+            else:
+                self._autocast_dtype = torch.float16
+                try:
+                    self.scaler = torch.amp.GradScaler("cuda")
+                except TypeError:
+                    self.scaler = torch.cuda.amp.GradScaler()  # type: ignore[attr-defined]
 
         # ── WandB (optional) ──────────────────────────────────────────
         self._wandb = None
@@ -197,6 +204,7 @@ class Trainer:
 
         # ── State ─────────────────────────────────────────────────────
         self.global_step: int = 0
+        self._accum_count: int = 0
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
     # ------------------------------------------------------------------
@@ -339,7 +347,7 @@ class Trainer:
     # ------------------------------------------------------------------
 
     def _train_step(self, batch: dict[str, Any]) -> dict[str, float]:
-        """Run one forward-backward-update step."""
+        """Run one forward-backward-update step (with optional gradient accumulation)."""
         condition = batch["input"].to(self.device,  non_blocking=True)
         target    = batch["target"].to(self.device, non_blocking=True)
         task_id   = batch["task_id"].to(self.device, non_blocking=True)
@@ -352,38 +360,51 @@ class Trainer:
         # Channel-concatenate degraded image + noisy target → 6-ch input
         x_input = torch.cat([condition, x_t], dim=1)
 
-        self.optimizer.zero_grad(set_to_none=True)
+        # Determine if we should step the optimizer on this micro-step
+        is_accum_step = (self.global_step + 1) % self.grad_accum_steps != 0
+        if self._accum_count == 0:
+            self.optimizer.zero_grad(set_to_none=True)
 
-        if self.scaler is not None:
-            try:
-                ctx = torch.amp.autocast("cuda")
-            except TypeError:
-                ctx = torch.cuda.amp.autocast()  # type: ignore[attr-defined]
-            with ctx:
-                pred = self.model(x_input, t, task_id=task_id)
-                loss = self.loss_fn(pred, noise)
-            self.scaler.scale(loss).backward()
-            if self.grad_clip > 0.0:
-                self.scaler.unscale_(self.optimizer)
-                nn.utils.clip_grad_norm_(self.model.parameters(), self.grad_clip)
-            self.scaler.step(self.optimizer)
-            self.scaler.update()
-        else:
+        # ── Forward / backward ────────────────────────────────────────
+        amp_ctx = (
+            torch.amp.autocast("cuda", dtype=self._autocast_dtype)
+            if self.use_amp and self._autocast_dtype is not None
+            else _null_context()
+        )
+        with amp_ctx:
             pred = self.model(x_input, t, task_id=task_id)
             loss = self.loss_fn(pred, noise)
+            if self.grad_accum_steps > 1:
+                loss = loss / self.grad_accum_steps
+
+        if self.scaler is not None:
+            self.scaler.scale(loss).backward()
+        else:
             loss.backward()
-            if self.grad_clip > 0.0:
-                nn.utils.clip_grad_norm_(self.model.parameters(), self.grad_clip)
-            self.optimizer.step()
 
-        if self.scheduler is not None:
-            self.scheduler.step()
+        self._accum_count += 1
 
-        if self.ema is not None:
-            self.ema.update(self.model)
+        # ── Optimizer step (only after accumulation is complete) ──────
+        if self._accum_count >= self.grad_accum_steps:
+            if self.scaler is not None:
+                self.scaler.unscale_(self.optimizer)
+                if self.grad_clip > 0.0:
+                    nn.utils.clip_grad_norm_(self.model.parameters(), self.grad_clip)
+                self.scaler.step(self.optimizer)
+                self.scaler.update()
+            else:
+                if self.grad_clip > 0.0:
+                    nn.utils.clip_grad_norm_(self.model.parameters(), self.grad_clip)
+                self.optimizer.step()
+
+            if self.scheduler is not None:
+                self.scheduler.step()
+            if self.ema is not None:
+                self.ema.update(self.model)
+            self._accum_count = 0
 
         lr = self.optimizer.param_groups[0]["lr"]
-        return {"loss": loss.item(), "lr": lr}
+        return {"loss": loss.item() * self.grad_accum_steps, "lr": lr}
 
     # ------------------------------------------------------------------
     # Validation
@@ -399,7 +420,7 @@ class Trainer:
         ctx_fn = (
             lambda: self.ema.average_parameters(self.model)
             if self.ema is not None
-            else _null_context()
+            else lambda: _null_context()
         )
 
         with ctx_fn():
@@ -526,7 +547,7 @@ class Trainer:
         if not path.exists():
             raise FileNotFoundError(f"Checkpoint not found: {path}")
 
-        state = torch.load(path, map_location=self.device)
+        state = torch.load(path, map_location=self.device, weights_only=False)
         self.global_step = int(state.get("step", 0))
         self.model.load_state_dict(state["model_state"])
         self.optimizer.load_state_dict(state["optimizer_state"])

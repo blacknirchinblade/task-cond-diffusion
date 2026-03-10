@@ -95,13 +95,14 @@ def _rich_panel(cfg: DictConfig, train_loader, max_steps: int, device: torch.dev
     table.add_row("early stop",    str(tr.early_stopping.get("enabled", False))
                                    + f"  patience={tr.early_stopping.get('patience', 30)}")
     table.add_row("EMA decay",     str(cfg.model.get("ema", {}).get("decay", 0.9999)))
-    table.add_row("AMP",           str(tr.get("mixed_precision", "no") != "no"))
+    table.add_row("AMP",           str(tr.get("mixed_precision", "no")))
     table.add_row("output dir",    str(tr.get("output_dir", "results")))
 
+    exp_name = str(cfg.get("experiment", {}).get("name", "TaskCondDiffusion"))
     _console.print(
         Panel(
             table,
-            title="[bold magenta]TaskCondDiffusion  —  exp02_multitask[/bold magenta]",
+            title=f"[bold magenta]TaskCondDiffusion  —  {exp_name}[/bold magenta]",
             border_style="magenta",
         )
     )
@@ -202,13 +203,14 @@ def _build_trainer_cfg(cfg: DictConfig, steps_per_epoch: int) -> DictConfig:
         "use_wandb":       bool(tr.logging.get("use_wandb", False)),
         "wandb_project":   str(tr.logging.get("project", "task-cond-diffusion")),
         "wandb_run_name":  tr.logging.get("run_name", None),
-        "amp":             str(tr.get("mixed_precision", "no")) != "no",
+        "amp_dtype":       str(tr.get("mixed_precision", "no")),
         "ema_decay":       float(cfg.model.ema.get("decay", 0.9999))
                            if cfg.model.get("ema", {}).get("enabled", True) else 0.0,
         "resume":          tr.get("resume_from", None),
         "early_stopping":  bool(es.get("enabled", False)),
         "patience":        int(es.get("patience", 30)),
         "save_top_k":      int(tr.checkpointing.get("save_top_k", 5)),
+        "grad_accum_steps": int(tr.get("gradient_accumulation_steps", 1)),
     })
 
 
@@ -254,8 +256,7 @@ def main() -> None:
         "frequency": {
             "enabled":      bool(cfg.losses.frequency.get("enabled", False)),
             "weight":       float(cfg.losses.frequency.get("weight", 0.1)),
-            "alpha":        float(cfg.losses.frequency.ffl_alpha
-                                  if hasattr(cfg.losses.frequency, "ffl_alpha") else 1.0),
+            "alpha":        float(cfg.losses.frequency.get("ffl_alpha", 1.0)),
             "patch_factor": int(cfg.losses.frequency.get("ffl_patch_factor", 1)),
         },
         "perceptual": {

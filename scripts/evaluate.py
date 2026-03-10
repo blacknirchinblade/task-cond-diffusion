@@ -49,6 +49,17 @@ logging.basicConfig(
 )
 logger = logging.getLogger("evaluate")
 
+# ── Rich (optional) ──────────────────────────────────────────────────────────
+try:
+    from rich.console import Console
+    from rich.panel import Panel
+    from rich.table import Table
+    _console = Console(highlight=False, force_terminal=True)
+    _RICH = True
+except ImportError:
+    _console = None
+    _RICH = False
+
 
 def _load_config(args: argparse.Namespace) -> DictConfig:
     base_cfgs = [
@@ -98,7 +109,7 @@ def main() -> None:
 
     # ── Load model ────────────────────────────────────────────────────
     model = build_model(cfg.model).to(device)
-    ckpt  = torch.load(args.checkpoint, map_location=device)
+    ckpt  = torch.load(args.checkpoint, map_location=device, weights_only=False)
     if "model_state" in ckpt:
         model.load_state_dict(ckpt["model_state"])
     else:
@@ -138,12 +149,20 @@ def main() -> None:
     results   = evaluator.evaluate()
 
     # ── Print results ─────────────────────────────────────────────────
-    print("\n" + "=" * 60)
-    print("EVALUATION RESULTS")
-    print("=" * 60)
-    for k, v in sorted(results.items()):
-        print(f"  {k:<30s}: {v:.4f}")
-    print("=" * 60)
+    if _RICH:
+        table = Table(title="Evaluation Results", border_style="cyan", show_lines=True)
+        table.add_column("Metric", style="bold cyan", justify="left")
+        table.add_column("Value", style="bold white", justify="right")
+        for k, v in sorted(results.items()):
+            table.add_row(k, f"{v:.4f}")
+        _console.print(Panel(table, border_style="magenta"))
+    else:
+        print("\n" + "=" * 60)
+        print("EVALUATION RESULTS")
+        print("=" * 60)
+        for k, v in sorted(results.items()):
+            print(f"  {k:<30s}: {v:.4f}")
+        print("=" * 60)
 
     if args.output:
         out_path = Path(args.output)
