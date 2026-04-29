@@ -1,0 +1,30 @@
+Most image restoration networks are trained one task at a time. A denoiser does
+not deblur; a super-resolver does not relight a low-light image. Yet
+real-world degraded images often suffer from compound corruption (sensor noise
+\emph{and} motion blur \emph{and} compression), and deploying four separate
+models triples both compute and storage cost.
+
+We ask the question: \emph{can a single neural network perform four
+restoration tasks well, with task selection happening only at inference time?}
+To answer this, we build on top of the Palette image-to-image diffusion
+framework \cite{saharia2022palette}, a unified conditional generative
+formulation that treats restoration as $p(x_0 \mid y)$ --- sampling a clean
+image $x_0$ given a degraded $y$. We extend it with a learned 4-way task
+embedding that is injected at every U-Net block via FiLM
+\cite{perez2018film} / AdaGN, so that the same backbone gates its features
+differently for each task. We additionally combine pixel-, frequency-, and
+perceptual-domain losses to balance fidelity and realism.
+
+Our contributions are:
+\begin{enumerate}
+    \item A \textbf{Task-Conditioned U-Net} that handles denoising, deblurring,
+    super-resolution, and low-light enhancement from a single shared
+    backbone, switched at inference by a 4-way embedding.
+    \item A \textbf{combined-loss} formulation (Charbonnier + Focal Frequency
+    \cite{jiang2021focal} + VGG16 perceptual \cite{johnson2016perceptual})
+    that gives both sharp pixels and realistic texture.
+    \item A \textbf{per-task DDIM step policy} and an optional
+    \textbf{confidence-adaptive early-stop} sampler for fast inference.
+    \item A reproducible \texttt{run\_all.ps1} pipeline and a Flask web UI for
+    live demos and qualitative comparisons.
+\end{enumerate}

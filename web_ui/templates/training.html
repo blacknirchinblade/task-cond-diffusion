@@ -1,0 +1,644 @@
+{% extends "base.html" %}
+
+{% block title %}Training Monitor - TaskCondDiff{% endblock %}
+
+{% block content %}
+<div class="container">
+    <h1 class="text-center mb-3">
+        <i class="fas fa-chart-line text-accent"></i> Training Monitor
+    </h1>
+    <p class="text-center text-muted mb-4">
+        Launch and monitor training runs in real-time.
+    </p>
+
+    <div class="grid grid-2">
+        <!-- Training Configuration -->
+        <div class="card">
+            <div class="card-header">
+                <i class="fas fa-cog"></i>
+                <h2>Configuration</h2>
+            </div>
+            <div class="card-body">
+                <form id="trainingForm">
+                    <!-- Experiment Selection -->
+                    <div class="form-group">
+                        <label class="form-label">
+                            <i class="fas fa-flask"></i> Experiment Config
+                        </label>
+                        <select name="experiment" id="experimentSelect" class="form-control" required>
+                            <option value="">Loading experiments...</option>
+                        </select>
+                    </div>
+
+                    <!-- GPU Selection -->
+                    <div class="form-group">
+                        <label class="form-label">
+                            <i class="fas fa-microchip"></i> GPU Configuration
+                        </label>
+                        <select name="num_gpus" id="numGpus" class="form-control">
+                            <option value="1">Single GPU (1x)</option>
+                            <option value="2">Multi-GPU (2x)</option>
+                            <option value="4">Multi-GPU (4x)</option>
+                        </select>
+                    </div>
+
+                    <!-- Resume Checkpoint -->
+                    <div class="form-group">
+                        <label class="form-label">
+                            <i class="fas fa-history"></i> Resume From (Optional)
+                        </label>
+                        <select name="resume_checkpoint" id="resumeCheckpoint" class="form-control">
+                            <option value="">Start Fresh</option>
+                        </select>
+                    </div>
+
+                    <!-- Custom Overrides -->
+                    <div class="form-group">
+                        <label class="form-label">
+                            <i class="fas fa-edit"></i> Config Overrides (Optional)
+                        </label>
+                        <textarea name="overrides" id="configOverrides" class="form-control" rows="3"
+                                  placeholder="training.batch_size=4&#10;training.epochs=500"></textarea>
+                        <small class="text-muted">One override per line: key=value</small>
+                    </div>
+
+                    <!-- Action Buttons -->
+                    <div class="btn-group">
+                        <button type="submit" class="btn btn-primary" id="startBtn">
+                            <i class="fas fa-play"></i> Start Training
+                        </button>
+                        <button type="button" class="btn btn-danger" id="stopBtn" disabled>
+                            <i class="fas fa-stop"></i> Stop
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- Training Status -->
+        <div class="card">
+            <div class="card-header">
+                <i class="fas fa-info-circle"></i>
+                <h2>Status</h2>
+            </div>
+            <div class="card-body">
+                <div id="statusPanel">
+                    <div class="status-item">
+                        <span class="status-label">Status</span>
+                        <span class="status-value" id="trainStatus">
+                            <i class="fas fa-circle text-muted"></i> Idle
+                        </span>
+                    </div>
+                    <div class="status-item">
+                        <span class="status-label">Experiment</span>
+                        <span class="status-value" id="trainExperiment">-</span>
+                    </div>
+                    <div class="status-item">
+                        <span class="status-label">Epoch</span>
+                        <span class="status-value" id="trainEpoch">-</span>
+                    </div>
+                    <div class="status-item">
+                        <span class="status-label">Step</span>
+                        <span class="status-value" id="trainStep">-</span>
+                    </div>
+                    <div class="status-item">
+                        <span class="status-label">Loss</span>
+                        <span class="status-value" id="trainLoss">-</span>
+                    </div>
+                    <div class="status-item">
+                        <span class="status-label">Learning Rate</span>
+                        <span class="status-value" id="trainLR">-</span>
+                    </div>
+                    <div class="status-item">
+                        <span class="status-label">GPU Memory</span>
+                        <span class="status-value" id="trainGPU">-</span>
+                    </div>
+                    <div class="status-item">
+                        <span class="status-label">ETA</span>
+                        <span class="status-value" id="trainETA">-</span>
+                    </div>
+                </div>
+
+                <!-- Progress Bar -->
+                <div class="progress-section mt-3">
+                    <div class="progress-label">
+                        <span>Training Progress</span>
+                        <span id="progressPercent">0%</span>
+                    </div>
+                    <div class="progress-bar">
+                        <div class="progress-fill" id="progressFill" style="width: 0%"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Dataset Status -->
+    <div class="card mt-4">
+        <div class="card-header">
+            <i class="fas fa-database"></i>
+            <h2>Dataset Status</h2>
+            <button class="btn btn-sm btn-secondary ml-auto" onclick="loadDatasetStatus()">
+                <i class="fas fa-sync"></i> Refresh
+            </button>
+        </div>
+        <div class="card-body">
+            <div class="grid grid-4" id="datasetGrid">
+                <div class="dataset-card" id="ds-denoise">
+                    <h4><i class="fas fa-image"></i> Denoise</h4>
+                    <div class="ds-items" id="ds-denoise-items">Loading...</div>
+                </div>
+                <div class="dataset-card" id="ds-deblur">
+                    <h4><i class="fas fa-adjust"></i> Deblur</h4>
+                    <div class="ds-items" id="ds-deblur-items">Loading...</div>
+                </div>
+                <div class="dataset-card" id="ds-superres">
+                    <h4><i class="fas fa-expand-arrows-alt"></i> Super-Res</h4>
+                    <div class="ds-items" id="ds-superres-items">Loading...</div>
+                </div>
+                <div class="dataset-card" id="ds-lowlight">
+                    <h4><i class="fas fa-sun"></i> Low-Light</h4>
+                    <div class="ds-items" id="ds-lowlight-items">Loading...</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Metrics Charts -->
+    <div class="card mt-4">
+        <div class="card-header">
+            <i class="fas fa-chart-area"></i>
+            <h2>Training Metrics</h2>
+        </div>
+        <div class="card-body">
+            <div class="grid grid-2">
+                <div class="chart-container">
+                    <h3 class="chart-title">Loss Curves</h3>
+                    <canvas id="lossChart"></canvas>
+                </div>
+                <div class="chart-container">
+                    <h3 class="chart-title">Validation Metrics</h3>
+                    <canvas id="metricsChart"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Training Log -->
+    <div class="card mt-4">
+        <div class="card-header">
+            <i class="fas fa-terminal"></i>
+            <h2>Training Log</h2>
+            <button class="btn btn-sm btn-secondary ml-auto" onclick="clearLog()">
+                <i class="fas fa-trash"></i> Clear
+            </button>
+        </div>
+        <div class="card-body">
+            <div class="log-container" id="logContainer">
+                <pre id="trainingLog">Waiting for training to start...</pre>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+const trainingForm = document.getElementById('trainingForm');
+const experimentSelect = document.getElementById('experimentSelect');
+const resumeCheckpoint = document.getElementById('resumeCheckpoint');
+const startBtn = document.getElementById('startBtn');
+const stopBtn = document.getElementById('stopBtn');
+const trainingLog = document.getElementById('trainingLog');
+
+let lossChart = null;
+let metricsChart = null;
+let pollInterval = null;
+
+// Initialize charts
+function initCharts() {
+    const chartOptions = {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+            x: {
+                grid: { color: 'rgba(255,255,255,0.1)' },
+                ticks: { color: '#8892b0' }
+            },
+            y: {
+                grid: { color: 'rgba(255,255,255,0.1)' },
+                ticks: { color: '#8892b0' }
+            }
+        },
+        plugins: {
+            legend: { labels: { color: '#ccd6f6' } }
+        }
+    };
+
+    const lossCtx = document.getElementById('lossChart').getContext('2d');
+    lossChart = new Chart(lossCtx, {
+        type: 'line',
+        data: {
+            labels: [],
+            datasets: [
+                {
+                    label: 'Train Loss',
+                    data: [],
+                    borderColor: '#e0a458',
+                    backgroundColor: 'rgba(224, 164, 88, 0.1)',
+                    tension: 0.3
+                },
+                {
+                    label: 'Val Loss',
+                    data: [],
+                    borderColor: '#64ffda',
+                    backgroundColor: 'rgba(100, 255, 218, 0.1)',
+                    tension: 0.3
+                }
+            ]
+        },
+        options: chartOptions
+    });
+
+    const metricsCtx = document.getElementById('metricsChart').getContext('2d');
+    metricsChart = new Chart(metricsCtx, {
+        type: 'line',
+        data: {
+            labels: [],
+            datasets: [
+                {
+                    label: 'PSNR',
+                    data: [],
+                    borderColor: '#e0a458',
+                    tension: 0.3,
+                    yAxisID: 'y'
+                },
+                {
+                    label: 'SSIM',
+                    data: [],
+                    borderColor: '#64ffda',
+                    tension: 0.3,
+                    yAxisID: 'y1'
+                }
+            ]
+        },
+        options: {
+            ...chartOptions,
+            scales: {
+                ...chartOptions.scales,
+                y1: {
+                    type: 'linear',
+                    position: 'right',
+                    grid: { drawOnChartArea: false },
+                    ticks: { color: '#8892b0' }
+                }
+            }
+        }
+    });
+}
+
+// Load experiments
+async function loadExperiments() {
+    try {
+        const response = await fetch('/api/experiments');
+        const data = await response.json();
+
+        experimentSelect.innerHTML = '';
+        data.experiments.forEach(exp => {
+            const option = document.createElement('option');
+            option.value = exp.path;
+            option.textContent = exp.name;
+            experimentSelect.appendChild(option);
+        });
+    } catch (e) {
+        console.error('Failed to load experiments:', e);
+        experimentSelect.innerHTML = '<option value="">Error loading experiments</option>';
+    }
+}
+
+// Load checkpoints for resume
+async function loadCheckpoints() {
+    try {
+        const response = await fetch('/api/checkpoints');
+        const data = await response.json();
+
+        resumeCheckpoint.innerHTML = '<option value="">Start Fresh</option>';
+        data.checkpoints.forEach(ckpt => {
+            const option = document.createElement('option');
+            option.value = ckpt.path;
+            option.textContent = `${ckpt.experiment} / ${ckpt.name}`;
+            resumeCheckpoint.appendChild(option);
+        });
+    } catch (e) {
+        console.error('Failed to load checkpoints:', e);
+    }
+}
+
+// Start training
+trainingForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+
+    const formData = new FormData(trainingForm);
+    const config = {
+        experiment: formData.get('experiment'),
+        num_gpus: parseInt(formData.get('num_gpus')),
+        resume_checkpoint: formData.get('resume_checkpoint') || null,
+        overrides: formData.get('overrides').split('\n').filter(l => l.trim())
+    };
+
+    try {
+        const response = await fetch('/api/training/start', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(config)
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            throw new Error(data.error || 'Failed to start training');
+        }
+
+        appendLog(`Training started: ${config.experiment}`);
+        startBtn.disabled = true;
+        stopBtn.disabled = false;
+        updateStatus('running', config.experiment);
+
+        // Start polling for updates
+        startPolling();
+
+    } catch (err) {
+        appendLog(`Error: ${err.message}`, 'error');
+    }
+});
+
+// Stop training
+stopBtn.addEventListener('click', async () => {
+    try {
+        const response = await fetch('/api/training/stop', { method: 'POST' });
+        const data = await response.json();
+
+        appendLog('Training stopped by user');
+        stopPolling();
+        updateStatus('stopped');
+        startBtn.disabled = false;
+        stopBtn.disabled = true;
+
+    } catch (err) {
+        appendLog(`Error stopping: ${err.message}`, 'error');
+    }
+});
+
+// Poll for training status
+function startPolling() {
+    pollInterval = setInterval(async () => {
+        try {
+            const response = await fetch('/api/training/status');
+            const data = await response.json();
+
+            if (data.status === 'running') {
+                updateMetrics(data);
+            } else if (data.status === 'completed') {
+                appendLog('Training completed!');
+                stopPolling();
+                updateStatus('completed');
+                startBtn.disabled = false;
+                stopBtn.disabled = true;
+            } else if (data.status === 'error') {
+                appendLog(`Training error: ${data.error}`, 'error');
+                stopPolling();
+                updateStatus('error');
+                startBtn.disabled = false;
+                stopBtn.disabled = true;
+            }
+        } catch (e) {
+            console.error('Poll error:', e);
+        }
+    }, 2000);
+}
+
+function stopPolling() {
+    if (pollInterval) {
+        clearInterval(pollInterval);
+        pollInterval = null;
+    }
+}
+
+// Update displayed metrics
+function updateMetrics(data) {
+    document.getElementById('trainEpoch').textContent = `${data.epoch} / ${data.total_epochs}`;
+    document.getElementById('trainStep').textContent = data.step;
+    document.getElementById('trainLoss').textContent = data.loss?.toFixed(6) || '-';
+    document.getElementById('trainLR').textContent = data.lr?.toExponential(2) || '-';
+    document.getElementById('trainGPU').textContent = data.gpu_memory || '-';
+    document.getElementById('trainETA').textContent = data.eta || '-';
+
+    // Update progress
+    const progress = (data.epoch / data.total_epochs) * 100;
+    document.getElementById('progressFill').style.width = `${progress}%`;
+    document.getElementById('progressPercent').textContent = `${progress.toFixed(1)}%`;
+
+    // Update charts
+    if (data.epoch && data.loss) {
+        lossChart.data.labels.push(data.epoch);
+        lossChart.data.datasets[0].data.push(data.loss);
+        if (data.val_loss) {
+            lossChart.data.datasets[1].data.push(data.val_loss);
+        }
+        lossChart.update('none');
+    }
+
+    if (data.psnr && data.ssim) {
+        metricsChart.data.labels.push(data.epoch);
+        metricsChart.data.datasets[0].data.push(data.psnr);
+        metricsChart.data.datasets[1].data.push(data.ssim);
+        metricsChart.update('none');
+    }
+}
+
+function updateStatus(status, experiment = null) {
+    const statusEl = document.getElementById('trainStatus');
+    const statusMap = {
+        'idle': '<i class="fas fa-circle text-muted"></i> Idle',
+        'running': '<i class="fas fa-circle text-success pulse"></i> Running',
+        'completed': '<i class="fas fa-check-circle text-success"></i> Completed',
+        'stopped': '<i class="fas fa-stop-circle text-warning"></i> Stopped',
+        'error': '<i class="fas fa-exclamation-circle text-danger"></i> Error'
+    };
+    statusEl.innerHTML = statusMap[status] || statusMap['idle'];
+
+    if (experiment) {
+        document.getElementById('trainExperiment').textContent = experiment.split('/').pop();
+    }
+}
+
+function appendLog(message, type = 'info') {
+    const timestamp = new Date().toLocaleTimeString();
+    const prefix = type === 'error' ? '[ERROR]' : '[INFO]';
+    trainingLog.textContent += `\n${timestamp} ${prefix} ${message}`;
+    trainingLog.parentElement.scrollTop = trainingLog.parentElement.scrollHeight;
+}
+
+function clearLog() {
+    trainingLog.textContent = 'Log cleared.';
+}
+
+async function loadDatasetStatus() {
+    const tasks = ['denoise', 'deblur', 'superres', 'lowlight'];
+    try {
+        const resp = await fetch('/api/datasets');
+        const data = await resp.json();
+        tasks.forEach(task => {
+            const el = document.getElementById(`ds-${task}-items`);
+            if (!el) return;
+            const items = data[task] || {};
+            el.innerHTML = Object.entries(items).map(([name, count]) =>
+                `<div class="ds-item">
+                    <span>${name}</span>
+                    <span class="ds-count ${count === 0 ? 'zero' : ''}">${count.toLocaleString()}</span>
+                </div>`
+            ).join('');
+        });
+    } catch (e) {
+        tasks.forEach(task => {
+            const el = document.getElementById(`ds-${task}-items`);
+            if (el) el.innerHTML = '<div class="ds-item text-danger">Error loading</div>';
+        });
+    }
+}
+
+// Initialize
+document.addEventListener('DOMContentLoaded', () => {
+    initCharts();
+    loadExperiments();
+    loadCheckpoints();
+    loadDatasetStatus();
+});
+</script>
+
+<style>
+.status-item {
+    display: flex;
+    justify-content: space-between;
+    padding: 0.75rem 0;
+    border-bottom: 1px solid var(--surface-light);
+}
+
+.status-item:last-child {
+    border-bottom: none;
+}
+
+.status-label {
+    color: var(--text-secondary);
+    font-weight: 500;
+}
+
+.status-value {
+    color: var(--text-primary);
+    font-family: 'JetBrains Mono', monospace;
+}
+
+.progress-section {
+    margin-top: 1.5rem;
+}
+
+.progress-label {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 0.5rem;
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+}
+
+.progress-bar {
+    height: 8px;
+    background: var(--surface-light);
+    border-radius: var(--radius-full);
+    overflow: hidden;
+}
+
+.progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--accent), var(--accent-light));
+    border-radius: var(--radius-full);
+    transition: width 0.3s ease;
+}
+
+.chart-container {
+    height: 300px;
+    padding: 1rem;
+}
+
+.chart-title {
+    text-align: center;
+    color: var(--text-secondary);
+    font-size: 0.875rem;
+    margin-bottom: 1rem;
+}
+
+.log-container {
+    max-height: 300px;
+    overflow-y: auto;
+    background: var(--surface-dark);
+    border-radius: var(--radius-md);
+    padding: 1rem;
+}
+
+.log-container pre {
+    margin: 0;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.btn-group {
+    display: flex;
+    gap: 1rem;
+}
+
+.btn-group .btn {
+    flex: 1;
+}
+
+.pulse {
+    animation: pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.5; }
+}
+
+.text-success { color: #64ffda; }
+.text-warning { color: #e0a458; }
+.text-danger { color: #ff6b6b; }
+.ml-auto { margin-left: auto; }
+
+.grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; }
+@media (max-width: 900px) { .grid-4 { grid-template-columns: repeat(2, 1fr); } }
+
+.dataset-card {
+    background: var(--surface-dark, #1a1a2e);
+    border-radius: 8px;
+    padding: 1rem;
+    border: 1px solid rgba(100,255,218,0.15);
+}
+.dataset-card h4 {
+    color: #64ffda;
+    margin-bottom: 0.75rem;
+    font-size: 0.9rem;
+    display: flex; align-items: center; gap: 0.4rem;
+}
+.ds-item {
+    display: flex; justify-content: space-between;
+    font-size: 0.78rem; padding: 0.2rem 0;
+    border-bottom: 1px solid rgba(255,255,255,0.05);
+    color: var(--text-secondary, #aaa);
+}
+.ds-item .ds-count { color: #64ffda; font-weight: 600; }
+.ds-item .ds-count.zero { color: #ff6b6b; }
+</style>
+{% endblock %}

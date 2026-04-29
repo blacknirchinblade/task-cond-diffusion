@@ -1,0 +1,43 @@
+# Full Model — All extensions enabled
+# Task conditioning + Frequency loss + Adaptive steps + Noise-robust
+# Usage: python scripts/train.py --config configs/experiments/full_model.yaml
+
+model:
+  task_conditioning:
+    enabled: true
+    num_tasks: 4
+    task_embed_dim: 128
+  prompt_conditioning:
+    enabled: false
+  confidence_head:
+    enabled: true
+    hidden_dim: 256
+    threshold: 0.95
+    min_steps: 25
+
+diffusion:
+  adaptive_sampling:
+    enabled: true
+    confidence_threshold: 0.95
+    min_steps: 25
+    max_steps: 200
+
+loss:
+  spatial:
+    name: "l1"
+    weight: 1.0
+  frequency:
+    enabled: true
+    weight: 0.1
+    type: "fft_l1"
+  confidence:
+    enabled: true
+    weight: 0.01
+
+data:
+  degradation:
+    robust:
+      enabled: true
+      noise_types: ["gaussian", "poisson", "salt_pepper", "jpeg"]
+
+output_dir: "results/full_model"

@@ -1,0 +1,46 @@
+\subsection{Forward process}
+The forward (noising) chain is fixed and Markovian:
+\begin{equation}
+    q(x_t \mid x_{t-1}) = \mathcal{N}\!\left(x_t;\ \sqrt{1 - \beta_t}\, x_{t-1},\ \beta_t I\right).
+\end{equation}
+Letting $\alpha_t = 1 - \beta_t$ and $\bar{\alpha}_t = \prod_{s=1}^{t} \alpha_s$, the
+marginal at step $t$ admits a closed form,
+\begin{equation}
+\label{eq:fwd_closed}
+    x_t = \sqrt{\bar{\alpha}_t}\, x_0 + \sqrt{1 - \bar{\alpha}_t}\, \epsilon,
+    \quad \epsilon \sim \mathcal{N}(0, I),
+\end{equation}
+which lets us sample $(x_0, t, \epsilon)$ in one shot during training. We use a
+cosine schedule with $T = 2000$.
+
+\subsection{Reverse process}
+We parameterise the reverse:
+\begin{equation}
+    p_\theta(x_{t-1} \mid x_t, y, \tau) = \mathcal{N}\!\left(x_{t-1};\ \mu_\theta(x_t, t, y, \tau),\ \sigma_t^2 I\right),
+\end{equation}
+predicting the noise residual $\epsilon_\theta$ instead of the mean (DDPM
+parameterisation \cite{ho2020ddpm}). The mean is recovered as
+\begin{equation}
+\label{eq:reverse_mean}
+    \mu_\theta = \frac{1}{\sqrt{\alpha_t}} \left[ x_t - \frac{1 - \alpha_t}{\sqrt{1 - \bar{\alpha}_t}}\, \epsilon_\theta(x_t, t, y, \tau) \right],
+\end{equation}
+with $\sigma_t^2 = \beta_t$ as the small-variance choice of \cite{ho2020ddpm}.
+
+\subsection{Training objective}
+The simplified objective \cite{ho2020ddpm} is
+\begin{equation}
+\label{eq:l_simple}
+    \mathcal{L}_{\text{simple}} = \mathbb{E}\!\left[ \left\Vert \epsilon - \epsilon_\theta(x_t, t, y, \tau) \right\Vert^2 \right].
+\end{equation}
+We further apply auxiliary losses on the predicted clean image
+$\hat{x}_0 = \big( x_t - \sqrt{1 - \bar{\alpha}_t}\, \epsilon_\theta \big) / \sqrt{\bar{\alpha}_t}$
+(see Section~\ref{sec:method}).
+
+\subsection{DDIM sampling}
+DDIM \cite{song2021ddim} provides a deterministic non-Markovian sampler when
+$\eta = 0$:
+\begin{equation}
+\label{eq:ddim}
+    x_{t-1} = \sqrt{\bar{\alpha}_{t-1}}\, \hat{x}_0 + \sqrt{1 - \bar{\alpha}_{t-1}}\, \epsilon_\theta.
+\end{equation}
+Setting $K \ll T$ enables an order-of-magnitude inference speedup.

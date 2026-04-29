@@ -1,0 +1,27 @@
+# Multi-Task + Adaptive Diffusion Steps — Extension 1
+# Usage: python scripts/train.py --config configs/experiments/adaptive_steps.yaml
+
+model:
+  task_conditioning:
+    enabled: true
+    num_tasks: 4
+    task_embed_dim: 128
+  confidence_head:
+    enabled: true
+    hidden_dim: 256
+    threshold: 0.95
+    min_steps: 25
+
+diffusion:
+  adaptive_sampling:
+    enabled: true
+    confidence_threshold: 0.95
+    min_steps: 25
+    max_steps: 200
+
+loss:
+  confidence:
+    enabled: true
+    weight: 0.01
+
+output_dir: "results/multitask_adaptive"

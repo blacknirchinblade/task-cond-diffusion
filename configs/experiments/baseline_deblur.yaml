@@ -1,0 +1,13 @@
+# Baseline Deblurring — Single-task Palette-style diffusion
+# Usage: python scripts/train.py --config configs/experiments/baseline_deblur.yaml
+
+model:
+  task_conditioning:
+    enabled: false
+
+# Single-task: only deblur
+dataset:
+  tasks:
+    - deblur
+
+output_dir: "results/baseline_deblur"

@@ -1,0 +1,610 @@
+{% extends "base.html" %}
+
+{% block title %}Inference - TaskCondDiff{% endblock %}
+
+{% block content %}
+<div class="container">
+    <section class="page-header">
+        <div>
+            <p class="eyebrow">Inference Console</p>
+            <h2>Upload once, run one task or all tasks.</h2>
+            <p class="text-muted">
+                Compare outputs quickly and reuse recent runs. DDIM supports manual or automatic step selection.
+            </p>
+        </div>
+    </section>
+
+    <section class="inference-layout">
+        <article class="card">
+            <div class="card-header">
+                <i class="fas fa-sliders"></i>
+                <h2>Run Settings</h2>
+            </div>
+            <form id="inferenceForm">
+                <div class="form-group">
+                    <label class="form-label"><i class="fas fa-box"></i> Checkpoint</label>
+                    <select name="checkpoint" id="checkpointSelect" class="form-control" required>
+                        <option value="">Loading checkpoints...</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label"><i class="fas fa-layer-group"></i> Run Mode</label>
+                    <select id="runMode" class="form-control">
+                        <option value="single">Single task</option>
+                        <option value="all_tasks">All 4 tasks (single image)</option>
+                    </select>
+                </div>
+
+                <div class="form-group" id="primaryTaskGroup">
+                    <label class="form-label"><i class="fas fa-list-check"></i> Primary task</label>
+                    <select name="task" id="taskSelect" class="form-control">
+                        <option value="denoise">Denoise</option>
+                        <option value="deblur">Deblur</option>
+                        <option value="superres">Super-Resolution</option>
+                        <option value="lowlight">Low-Light</option>
+                    </select>
+                    <div class="task-grid mt-2">
+                        <span class="task-chip"><img src="{{ url_for('static', filename='img/task-denoise.svg') }}" alt="" class="task-chip-icon"> Denoise</span>
+                        <span class="task-chip"><img src="{{ url_for('static', filename='img/task-deblur.svg') }}" alt="" class="task-chip-icon"> Deblur</span>
+                        <span class="task-chip"><img src="{{ url_for('static', filename='img/task-superres.svg') }}" alt="" class="task-chip-icon"> Super-Res</span>
+                        <span class="task-chip"><img src="{{ url_for('static', filename='img/task-lowlight.svg') }}" alt="" class="task-chip-icon"> Low-Light</span>
+                    </div>
+                </div>
+
+                <div class="grid grid-2">
+                    <div class="form-group">
+                        <label class="form-label"><i class="fas fa-shuffle"></i> Sampler</label>
+                        <select name="sampling_method" id="samplingMethod" class="form-control">
+                            <option value="ddim">DDIM</option>
+                            <option value="ddpm">DDPM</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label"><i class="fas fa-shoe-prints"></i> Steps: <span id="stepsValue">100</span></label>
+                        <input type="range" name="sampling_steps" id="samplingSteps" min="10" max="200" value="100" step="10">
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label class="toggle-line">
+                        <input type="checkbox" id="autoStepsToggle" checked>
+                        <span>Auto-select DDIM steps (Recommended)</span>
+                    </label>
+                    <p id="stepsHint" class="setting-hint"></p>
+                </div>
+
+                <div class="form-group">
+                    <label class="toggle-line">
+                        <input type="checkbox" id="confidenceAdaptiveToggle">
+                        <span>Use confidence-adaptive early stopping (tau)</span>
+                    </label>
+                    <div class="grid grid-2 mt-2">
+                        <div>
+                            <label class="form-label" for="confidenceThreshold">Threshold (tau)</label>
+                            <input type="number" id="confidenceThreshold" class="form-control" min="0.50" max="0.99" step="0.01" value="0.95">
+                        </div>
+                        <div>
+                            <label class="form-label">Mode</label>
+                            <div id="adaptiveModeBadge" class="mode-badge">Policy DDIM</div>
+                        </div>
+                    </div>
+                    <p id="adaptiveHint" class="setting-hint"></p>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label"><i class="fas fa-upload"></i> Input Image</label>
+                    <div class="file-upload" id="fileUpload">
+                        <input type="file" name="image" id="imageInput" accept="image/*" required>
+                        <div class="file-upload-icon"><i class="fas fa-cloud-arrow-up"></i></div>
+                        <p class="file-upload-text">Drop image or click to upload</p>
+                        <small>PNG, JPG, JPEG, BMP, TIFF • max 50MB</small>
+                        <p id="fileName" class="file-name hidden"></p>
+                    </div>
+                </div>
+
+                <div class="btn-group">
+                    <button type="submit" class="btn btn-primary" id="submitBtn">
+                        <i class="fas fa-play"></i> Run Inference
+                    </button>
+                    <button type="button" class="btn btn-secondary" id="resetBtn">
+                        <i class="fas fa-rotate-right"></i> Reset
+                    </button>
+                </div>
+            </form>
+        </article>
+
+        <article class="card">
+            <div class="card-header">
+                <i class="fas fa-image"></i>
+                <h2>Live Preview</h2>
+            </div>
+            <div id="previewContainer" class="preview-frame">
+                <div class="image-placeholder">
+                    <i class="fas fa-image"></i>
+                    <p>Image preview appears here</p>
+                </div>
+            </div>
+            <div id="errorAlert" class="alert alert-error mt-3 hidden">
+                <i class="fas fa-circle-exclamation"></i>
+                <span id="errorMessage"></span>
+            </div>
+        </article>
+    </section>
+
+    <section id="resultsSection" class="card mt-4 hidden">
+        <div class="card-header">
+            <i class="fas fa-wand-magic-sparkles"></i>
+            <h2>Output Comparison</h2>
+            <div class="comparison-controls ml-auto">
+                <label class="form-label mb-0" for="comparisonTaskSelect">Display Task</label>
+                <select id="comparisonTaskSelect" class="form-control comparison-select">
+                    <option value="">Select task</option>
+                </select>
+            </div>
+        </div>
+        <div class="image-comparison">
+            <div class="image-panel">
+                <div class="image-panel-header">Input</div>
+                <img id="inputResult" src="" alt="Input">
+            </div>
+            <div class="image-panel">
+                <div class="image-panel-header">Restored Output</div>
+                <img id="outputResult" src="" alt="Output">
+            </div>
+        </div>
+        <div class="btn-group mt-3">
+            <a id="downloadBtn" href="" download="restored.png" class="btn btn-success">
+                <i class="fas fa-download"></i> Download Current Output
+            </a>
+        </div>
+
+        <div id="allTasksSection" class="mt-4 hidden">
+            <h3 class="section-subtitle">All Task Outputs</h3>
+            <div id="allTasksGrid" class="all-tasks-grid"></div>
+        </div>
+    </section>
+
+    <section class="card mt-4">
+        <div class="card-header">
+            <i class="fas fa-clock-rotate-left"></i>
+            <h2>Recent History</h2>
+            <button class="btn btn-secondary btn-sm ml-auto" id="refreshHistoryBtn">
+                <i class="fas fa-rotate"></i> Refresh
+            </button>
+        </div>
+        <div id="historyList" class="history-list"></div>
+    </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const form = document.getElementById('inferenceForm');
+const fileUpload = document.getElementById('fileUpload');
+const imageInput = document.getElementById('imageInput');
+const fileName = document.getElementById('fileName');
+const previewContainer = document.getElementById('previewContainer');
+const resultsSection = document.getElementById('resultsSection');
+const errorAlert = document.getElementById('errorAlert');
+const samplingSteps = document.getElementById('samplingSteps');
+const stepsValue = document.getElementById('stepsValue');
+const samplingMethod = document.getElementById('samplingMethod');
+const checkpointSelect = document.getElementById('checkpointSelect');
+const submitBtn = document.getElementById('submitBtn');
+const resetBtn = document.getElementById('resetBtn');
+const historyList = document.getElementById('historyList');
+const refreshHistoryBtn = document.getElementById('refreshHistoryBtn');
+const runMode = document.getElementById('runMode');
+const taskSelect = document.getElementById('taskSelect');
+const primaryTaskGroup = document.getElementById('primaryTaskGroup');
+const autoStepsToggle = document.getElementById('autoStepsToggle');
+const stepsHint = document.getElementById('stepsHint');
+const confidenceAdaptiveToggle = document.getElementById('confidenceAdaptiveToggle');
+const confidenceThreshold = document.getElementById('confidenceThreshold');
+const adaptiveHint = document.getElementById('adaptiveHint');
+const adaptiveModeBadge = document.getElementById('adaptiveModeBadge');
+const comparisonTaskSelect = document.getElementById('comparisonTaskSelect');
+const allTasksSection = document.getElementById('allTasksSection');
+const allTasksGrid = document.getElementById('allTasksGrid');
+const SETTINGS_KEY = 'inference_settings';
+
+const TASK_LABELS = {
+    denoise: 'Denoise',
+    deblur: 'Deblur',
+    superres: 'Super-Res',
+    lowlight: 'Low-Light',
+};
+const TASK_ICONS = {
+    denoise: "{{ url_for('static', filename='img/task-denoise.svg') }}",
+    deblur: "{{ url_for('static', filename='img/task-deblur.svg') }}",
+    superres: "{{ url_for('static', filename='img/task-superres.svg') }}",
+    lowlight: "{{ url_for('static', filename='img/task-lowlight.svg') }}",
+};
+const AUTO_DDIM_POLICY = {
+    denoise: 80,
+    deblur: 120,
+    superres: 160,
+    lowlight: 100,
+};
+let currentTaskOutputMap = {};
+let currentInputUrl = '';
+
+function formatTask(task) {
+    return TASK_LABELS[task] || task;
+}
+
+function escapeHtml(text) {
+    return String(text).replace(/[&<>"']/g, (m) => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    }[m]));
+}
+
+function updateStepControls() {
+    const isDDIM = samplingMethod.value === 'ddim';
+    if (!isDDIM && confidenceAdaptiveToggle.checked) {
+        confidenceAdaptiveToggle.checked = false;
+    }
+    const auto = autoStepsToggle.checked;
+    const adaptive = confidenceAdaptiveToggle.checked;
+    samplingSteps.disabled = !isDDIM || auto || adaptive;
+    autoStepsToggle.disabled = adaptive;
+    confidenceThreshold.disabled = !adaptive;
+
+    if (!isDDIM) {
+        stepsHint.textContent = 'DDPM uses the full reverse process; DDIM step controls are disabled.';
+        adaptiveHint.textContent = 'Confidence-adaptive mode requires DDIM.';
+        adaptiveModeBadge.textContent = 'DDPM';
+    } else if (auto) {
+        stepsHint.textContent = 'Auto DDIM policy: Denoise 80 • Deblur 120 • Super-Res 160 • Low-Light 100';
+        adaptiveHint.textContent = adaptive
+            ? 'Adaptive early stopping runs until confidence >= tau, after minimum warmup steps.'
+            : 'Confidence-adaptive mode can be enabled with adaptive-ready checkpoints.';
+        adaptiveModeBadge.textContent = adaptive ? 'Confidence Adaptive' : 'Policy DDIM';
+    } else {
+        stepsHint.textContent = 'Manual DDIM steps (10-200).';
+        adaptiveHint.textContent = adaptive
+            ? 'Adaptive early stopping runs until confidence >= tau, after minimum warmup steps.'
+            : 'Manual steps are used when adaptive mode is off.';
+        adaptiveModeBadge.textContent = adaptive ? 'Confidence Adaptive' : 'Manual DDIM';
+    }
+}
+
+function updateRunModeUI() {
+    const allTasks = runMode.value === 'all_tasks';
+    primaryTaskGroup.querySelector('label').innerHTML = allTasks
+        ? '<i class="fas fa-bullseye"></i> Primary comparison task'
+        : '<i class="fas fa-list-check"></i> Primary task';
+}
+
+// Load checkpoints
+async function loadCheckpoints() {
+    try {
+        const response = await fetch('/api/checkpoints');
+        const data = await response.json();
+
+        checkpointSelect.innerHTML = '';
+        if (!data.checkpoints || data.checkpoints.length === 0) {
+            checkpointSelect.innerHTML = '<option value="">No checkpoints found</option>';
+            return;
+        }
+
+        data.checkpoints.forEach(ckpt => {
+            const option = document.createElement('option');
+            option.value = ckpt.path;
+            option.textContent = `${ckpt.experiment} / ${ckpt.name} (${ckpt.size_mb} MB)`;
+            checkpointSelect.appendChild(option);
+        });
+        applySavedSettings();
+    } catch (e) {
+        console.error('Failed to load checkpoints:', e);
+        checkpointSelect.innerHTML = '<option value="">Error loading checkpoints</option>';
+    }
+}
+
+samplingSteps.addEventListener('input', () => {
+    stepsValue.textContent = samplingSteps.value;
+});
+samplingMethod.addEventListener('change', updateStepControls);
+autoStepsToggle.addEventListener('change', updateStepControls);
+confidenceAdaptiveToggle.addEventListener('change', updateStepControls);
+runMode.addEventListener('change', updateRunModeUI);
+
+['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+    fileUpload.addEventListener(eventName, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+    });
+});
+['dragenter', 'dragover'].forEach(eventName => {
+    fileUpload.addEventListener(eventName, () => fileUpload.classList.add('dragover'));
+});
+['dragleave', 'drop'].forEach(eventName => {
+    fileUpload.addEventListener(eventName, () => fileUpload.classList.remove('dragover'));
+});
+
+fileUpload.addEventListener('drop', (e) => {
+    const files = e.dataTransfer.files;
+    if (files.length) {
+        imageInput.files = files;
+        handleFileSelect(files[0]);
+    }
+});
+
+imageInput.addEventListener('change', (e) => {
+    if (e.target.files.length) handleFileSelect(e.target.files[0]);
+});
+
+function handleFileSelect(file) {
+    fileName.textContent = file.name;
+    fileName.classList.remove('hidden');
+    const reader = new FileReader();
+    reader.onload = (e) => {
+        previewContainer.innerHTML = `<img src="${e.target.result}" alt="Preview" style="max-width:100%;border-radius:12px;">`;
+    };
+    reader.readAsDataURL(file);
+}
+
+function showLoading(text) {
+    const overlay = document.getElementById('loadingOverlay');
+    const loadingText = document.getElementById('loadingText');
+    loadingText.textContent = text;
+    overlay.classList.remove('hidden');
+}
+
+function hideLoading() {
+    document.getElementById('loadingOverlay').classList.add('hidden');
+}
+
+function showError(message) {
+    errorAlert.classList.remove('hidden');
+    document.getElementById('errorMessage').textContent = message;
+}
+
+function hideError() {
+    errorAlert.classList.add('hidden');
+}
+
+function resetForm() {
+    form.reset();
+    fileName.classList.add('hidden');
+    previewContainer.innerHTML = `
+        <div class="image-placeholder">
+            <i class="fas fa-image"></i>
+            <p>Image preview appears here</p>
+        </div>
+    `;
+    resultsSection.classList.add('hidden');
+    allTasksSection.classList.add('hidden');
+    allTasksGrid.innerHTML = '';
+    comparisonTaskSelect.innerHTML = '<option value="">Select task</option>';
+    comparisonTaskSelect.disabled = true;
+    stepsValue.textContent = '100';
+    confidenceThreshold.value = '0.95';
+    currentTaskOutputMap = {};
+    currentInputUrl = '';
+    updateRunModeUI();
+    updateStepControls();
+}
+
+function showComparison(inputUrl, outputUrl) {
+    document.getElementById('inputResult').src = inputUrl;
+    document.getElementById('outputResult').src = outputUrl;
+    document.getElementById('downloadBtn').href = outputUrl;
+    resultsSection.classList.remove('hidden');
+}
+
+function showSingleResult(data) {
+    currentTaskOutputMap = { [data.task]: data.output_url };
+    currentInputUrl = data.input_url;
+    allTasksSection.classList.add('hidden');
+    allTasksGrid.innerHTML = '';
+    comparisonTaskSelect.innerHTML = `<option value="${data.task}">${formatTask(data.task)}</option>`;
+    comparisonTaskSelect.disabled = true;
+    showComparison(data.input_url, data.output_url);
+}
+
+function showAllTaskResults(data) {
+    currentTaskOutputMap = {};
+    currentInputUrl = data.input_url;
+    (data.task_results || []).forEach(item => {
+        currentTaskOutputMap[item.task] = item.output_url;
+    });
+
+    comparisonTaskSelect.innerHTML = '';
+    Object.keys(currentTaskOutputMap).forEach((task) => {
+        const opt = document.createElement('option');
+        opt.value = task;
+        opt.textContent = formatTask(task);
+        comparisonTaskSelect.appendChild(opt);
+    });
+    comparisonTaskSelect.disabled = false;
+    if (data.selected_task && currentTaskOutputMap[data.selected_task]) {
+        comparisonTaskSelect.value = data.selected_task;
+    }
+
+    const currentTask = comparisonTaskSelect.value || Object.keys(currentTaskOutputMap)[0];
+    showComparison(currentInputUrl, currentTaskOutputMap[currentTask]);
+
+    allTasksSection.classList.remove('hidden');
+    allTasksGrid.innerHTML = (data.task_results || []).map((item) => `
+        <article class="result-task-card">
+            <img src="${item.output_url}" alt="${escapeHtml(formatTask(item.task))}" loading="lazy">
+            <div class="result-task-meta">
+                <strong class="result-task-title">
+                    <img src="${TASK_ICONS[item.task] || ''}" alt="" class="task-inline-icon">
+                    ${escapeHtml(formatTask(item.task))}
+                </strong>
+                <span>Steps used: ${item.sampling_steps_used || '-'}</span>
+                <a class="btn btn-secondary btn-sm" href="${item.output_url}" download="${item.task}_output.png">Download</a>
+            </div>
+        </article>
+    `).join('');
+}
+
+comparisonTaskSelect.addEventListener('change', () => {
+    const selected = comparisonTaskSelect.value;
+    if (!selected || !currentTaskOutputMap[selected]) return;
+    showComparison(currentInputUrl, currentTaskOutputMap[selected]);
+});
+
+function saveCurrentSettings() {
+    if (!window.TaskCondUI?.saveToStorage) return;
+    window.TaskCondUI.saveToStorage(SETTINGS_KEY, {
+        run_mode: runMode.value,
+        task: taskSelect.value,
+        sampling_method: samplingMethod.value,
+        sampling_steps: samplingSteps.value,
+        auto_steps: autoStepsToggle.checked,
+        use_confidence_adaptive: confidenceAdaptiveToggle.checked,
+        confidence_threshold: confidenceThreshold.value,
+        checkpoint: checkpointSelect.value,
+    });
+}
+
+function applySavedSettings() {
+    const settings = window.TaskCondUI?.loadFromStorage
+        ? window.TaskCondUI.loadFromStorage(SETTINGS_KEY, null)
+        : null;
+    if (!settings) return;
+
+    if (settings.run_mode) runMode.value = settings.run_mode;
+    if (settings.task) taskSelect.value = settings.task;
+    if (settings.sampling_method) samplingMethod.value = settings.sampling_method;
+    if (typeof settings.auto_steps === 'boolean') autoStepsToggle.checked = settings.auto_steps;
+    if (typeof settings.use_confidence_adaptive === 'boolean') confidenceAdaptiveToggle.checked = settings.use_confidence_adaptive;
+    if (settings.confidence_threshold) confidenceThreshold.value = settings.confidence_threshold;
+    if (settings.sampling_steps) {
+        samplingSteps.value = settings.sampling_steps;
+        stepsValue.textContent = settings.sampling_steps;
+    }
+    if (settings.checkpoint && [...checkpointSelect.options].some(o => o.value === settings.checkpoint)) {
+        checkpointSelect.value = settings.checkpoint;
+    }
+    updateRunModeUI();
+    updateStepControls();
+}
+
+async function loadHistory() {
+    historyList.innerHTML = '<div class="text-muted">Loading history...</div>';
+    try {
+        const resp = await fetch('/api/inference/history?limit=20');
+        const data = await resp.json();
+        const history = data.history || [];
+        if (history.length === 0) {
+            historyList.innerHTML = '<div class="text-muted">No inference history yet.</div>';
+            return;
+        }
+
+        historyList.innerHTML = history.map((item) => {
+            const preview = item.preview_output_url || item.output_url || Object.values(item.output_urls || {})[0] || '';
+            const mode = item.mode || (item.output_urls ? 'all_tasks' : 'single');
+            const encodedOutputs = item.output_urls ? encodeURIComponent(JSON.stringify(item.output_urls)) : '';
+            const adaptiveLabel = item.adaptive_mode === 'confidence' ? 'Adaptive' : 'Fixed';
+            return `
+                <button class="history-item"
+                    data-mode="${mode}"
+                    data-task="${item.task || ''}"
+                    data-input="${item.input_url || ''}"
+                    data-output="${item.output_url || preview}"
+                    data-outputs="${encodedOutputs}">
+                    <img src="${preview}" alt="History output" loading="lazy">
+                    <div class="history-meta">
+                        <strong>${escapeHtml(mode === 'all_tasks' ? 'All Tasks' : formatTask(item.task || '-'))}</strong>
+                        <span>${escapeHtml(item.checkpoint || '-')}</span>
+                        <span>${adaptiveLabel}</span>
+                        <span>${new Date(item.timestamp).toLocaleString()}</span>
+                    </div>
+                </button>
+            `;
+        }).join('');
+    } catch (err) {
+        historyList.innerHTML = '<div class="text-error">Failed to load history.</div>';
+    }
+}
+
+historyList.addEventListener('click', (e) => {
+    const item = e.target.closest('.history-item');
+    if (!item) return;
+    const mode = item.dataset.mode || 'single';
+    const inputUrl = item.dataset.input;
+    if (!inputUrl) return;
+
+    if (mode === 'all_tasks' && item.dataset.outputs) {
+        try {
+            const outputs = JSON.parse(decodeURIComponent(item.dataset.outputs));
+            const taskResults = Object.entries(outputs).map(([task, output_url]) => ({
+                task, output_url, sampling_steps_used: '-',
+            }));
+            showAllTaskResults({
+                mode: 'all_tasks',
+                input_url: inputUrl,
+                selected_task: item.dataset.task,
+                task_results: taskResults,
+            });
+            return;
+        } catch (_) {}
+    }
+    showSingleResult({
+        task: item.dataset.task || 'result',
+        input_url: inputUrl,
+        output_url: item.dataset.output,
+    });
+});
+
+form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const checkpoint = checkpointSelect.value;
+    if (!checkpoint) {
+        showError('Please select a checkpoint');
+        return;
+    }
+
+    const formData = new FormData(form);
+    formData.set('run_mode', runMode.value);
+    formData.set('auto_steps', autoStepsToggle.checked ? 'true' : 'false');
+    formData.set('use_confidence_adaptive', confidenceAdaptiveToggle.checked ? 'true' : 'false');
+    formData.set('confidence_threshold', confidenceThreshold.value);
+
+    showLoading(runMode.value === 'all_tasks'
+        ? 'Running all tasks on this image...'
+        : 'Processing image with diffusion model...');
+    submitBtn.disabled = true;
+    hideError();
+
+    try {
+        const response = await fetch('/api/inference', { method: 'POST', body: formData });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Inference failed');
+
+        if (data.mode === 'all_tasks') {
+            showAllTaskResults(data);
+        } else {
+            showSingleResult(data);
+        }
+        resultsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        saveCurrentSettings();
+        await loadHistory();
+    } catch (err) {
+        showError(err.message);
+    } finally {
+        hideLoading();
+        submitBtn.disabled = false;
+    }
+});
+
+resetBtn.addEventListener('click', resetForm);
+refreshHistoryBtn.addEventListener('click', loadHistory);
+
+document.addEventListener('DOMContentLoaded', async () => {
+    updateRunModeUI();
+    updateStepControls();
+    await loadCheckpoints();
+    await loadHistory();
+});
+</script>
+{% endblock %}

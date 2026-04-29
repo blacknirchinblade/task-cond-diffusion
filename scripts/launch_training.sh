@@ -18,6 +18,24 @@ PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONDA_ENV="aip_diffusion"
 SESSION_NAME="taskcond"
 
+load_wandb_api_key_from_file() {
+    local env_file="$1"
+    [ -f "$env_file" ] || return 1
+
+    local raw
+    raw="$(grep -E '^[[:space:]]*(WANDB_API_KEY|WANDB_KEY|WANDB_APIKEY)[[:space:]]*=' "$env_file" | tail -n 1 | sed -E 's/^[[:space:]]*(WANDB_API_KEY|WANDB_KEY|WANDB_APIKEY)[[:space:]]*=[[:space:]]*//' || true)"
+    [ -n "$raw" ] || return 1
+
+    raw="${raw%\"}"
+    raw="${raw#\"}"
+    raw="${raw%\'}"
+    raw="${raw#\'}"
+    raw="$(printf '%s' "$raw" | sed -E 's/[[:space:]]+$//')"
+    [ -n "$raw" ] || return 1
+
+    printf '%s' "$raw"
+}
+
 # Default experiment or first arg
 EXP="${1:-exp01_baseline}"
 shift 2>/dev/null || true
@@ -31,6 +49,26 @@ if [ ! -f "$CONFIG_PATH" ]; then
     exit 1
 fi
 
+# Resolve WandB key from env or .env files for tmux sessions.
+if [ -z "${WANDB_API_KEY:-}" ] && [ -n "${WANDB_KEY:-}" ]; then
+    export WANDB_API_KEY="$WANDB_KEY"
+fi
+if [ -z "${WANDB_API_KEY:-}" ] && [ -n "${WANDB_APIKEY:-}" ]; then
+    export WANDB_API_KEY="$WANDB_APIKEY"
+fi
+if [ -z "${WANDB_API_KEY:-}" ]; then
+    for env_file in "$PROJECT_ROOT/.env" "$HOME/.env" "$HOME/.env.local"; do
+        key_from_file="$(load_wandb_api_key_from_file "$env_file" || true)"
+        if [ -n "$key_from_file" ]; then
+            export WANDB_API_KEY="$key_from_file"
+            break
+        fi
+    done
+fi
+if [ -n "${WANDB_API_KEY:-}" ]; then
+    export WANDB_KEY="$WANDB_API_KEY"
+fi
+
 echo "╔══════════════════════════════════════════════════════════╗"
 echo "║       TaskCondDiff — Training Session Launcher          ║"
 echo "╠══════════════════════════════════════════════════════════╣"
@@ -38,6 +76,7 @@ echo "║  Experiment : ${EXP}"
 echo "║  Config     : ${CONFIG_PATH}"
 echo "║  Conda env  : ${CONDA_ENV}"
 echo "║  Overrides  : ${EXTRA_OVERRIDES:-none}"
+echo "║  WandB key  : $( [ -n "${WANDB_API_KEY:-}" ] && echo detected || echo missing )"
 echo "╚══════════════════════════════════════════════════════════╝"
 echo ""
 
@@ -49,9 +88,14 @@ tmux kill-session -t "$SESSION_NAME" 2>/dev/null || true
 #   [1] GPU monitor (nvidia-smi)
 #   [2] Log tail / shell
 
-TRAIN_CMD="cd ${PROJECT_ROOT} && conda activate ${CONDA_ENV} && python scripts/train.py --config ${CONFIG_PATH} ${EXTRA_OVERRIDES}"
+WAND_CMD=""
+if [ -n "${WANDB_API_KEY:-}" ]; then
+    WAND_CMD="export WANDB_API_KEY='${WANDB_API_KEY}' && export WANDB_KEY='${WANDB_API_KEY}' && export WANDB_MODE=online &&"
+fi
+
+TRAIN_CMD="cd ${PROJECT_ROOT} && conda activate ${CONDA_ENV} && ${WAND_CMD} python scripts/train.py --config ${CONFIG_PATH} ${EXTRA_OVERRIDES}"
 GPU_CMD="watch -n 2 nvidia-smi"
-LOG_CMD="cd ${PROJECT_ROOT} && conda activate ${CONDA_ENV} && echo 'Ready. Use this pane for:' && echo '  - tail -f results/wandb/latest-run/files/output.log' && echo '  - python scripts/evaluate.py --checkpoint results/checkpoints/latest.pt' && echo '  - nvidia-smi -l 5' && bash"
+LOG_CMD="cd ${PROJECT_ROOT} && conda activate ${CONDA_ENV} && ${WAND_CMD} echo 'Ready. Use this pane for:' && echo '  - tail -f results/wandb/latest-run/files/output.log' && echo '  - python scripts/evaluate.py --checkpoint results/checkpoints/latest.pt' && echo '  - nvidia-smi -l 5' && bash"
 
 # Create session with first window (training)
 tmux new-session -d -s "$SESSION_NAME" -n "train" "$TRAIN_CMD; bash"

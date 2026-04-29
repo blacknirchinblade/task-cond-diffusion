@@ -139,7 +139,7 @@ Per ResBlock AdaGN:  h ← h * (1 + scale) + shift
 Output:  Conv2d(128 → 3)  ← zero-initialised
 ```
 
-Total parameters: ~160 M (base_channels=128, channel_multipliers=[1,2,4,8]).
+Total parameters: ~83 M (base_channels=128, channel_multipliers=[1,2,4,8]).
 
 ### 5.3 Task Conditioning (Novel Contribution 1)
 
@@ -192,9 +192,9 @@ conf_t = sigmoid(c_φ(h_bottle, t))
 stop if conf_t ≥ τ  AND  t ≤ T − T_min
 ```
 
-The confidence head is trained with a binary cross-entropy auxiliary loss
-(weight λ_conf = 0.1) using a surrogate quality label derived from the FID distance
-at each intermediate timestep.
+The confidence head is trained with either a regression (MSE) or binary classification
+auxiliary loss (weight λ_conf = 0.1) using a per-sample quality label derived from the
+MSE or PSNR distance between the current sample estimate and the ground truth.
 
 ---
 

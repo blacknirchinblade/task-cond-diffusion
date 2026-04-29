@@ -1,0 +1,17 @@
+<svg width="880" height="180" viewBox="0 0 880 180" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="wm-g" x1="40" y1="20" x2="180" y2="160" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#58F3FF"/>
+      <stop offset="1" stop-color="#8F6BFF"/>
+    </linearGradient>
+    <linearGradient id="txt-g" x1="220" y1="20" x2="850" y2="160" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#D7F7FF"/>
+      <stop offset="1" stop-color="#8FB3FF"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="156" height="156" rx="40" fill="#0A1024"/>
+  <rect x="14" y="14" width="152" height="152" rx="38" stroke="url(#wm-g)" stroke-width="4"/>
+  <path d="M62 128L84 88H72L96 52L90 84H120L86 128H98L76 152L80 128H62Z" fill="#D2F5FF"/>
+  <text x="208" y="88" fill="url(#txt-g)" font-size="60" font-family="Sora, Arial, sans-serif" font-weight="700" letter-spacing="1.2">TaskCondDiff</text>
+  <text x="210" y="128" fill="#95A4D6" font-size="24" font-family="IBM Plex Mono, Consolas, monospace" letter-spacing="1.4">INFERENCE WORKSPACE</text>
+</svg>

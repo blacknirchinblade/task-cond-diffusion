@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}TaskCondDiff{% endblock %}</title>
+    <meta name="description" content="TaskCondDiff inference workspace for multi-task image restoration.">
+
+    <script>
+    (() => {
+        try {
+            const stored = localStorage.getItem('taskcond_theme');
+            const theme = stored === 'light' ? 'light' : 'dark';
+            document.documentElement.setAttribute('data-theme', theme);
+        } catch (_) {
+            document.documentElement.setAttribute('data-theme', 'dark');
+        }
+    })();
+    </script>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/favicon.svg') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    {% block head %}{% endblock %}
+</head>
+<body>
+    <div id="entryOverlay" class="entry-overlay">
+        <div class="entry-logo">
+            <i class="fas fa-bolt"></i>
+            <span>TaskCondDiff</span>
+        </div>
+    </div>
+    <div class="app-bg"></div>
+    <div class="noise-layer"></div>
+
+    <header class="navbar">
+        <div class="navbar-content">
+            <a href="{{ url_for('index') }}" class="navbar-brand">
+                <img src="{{ url_for('static', filename='img/taskconddiff-logo.svg') }}" alt="TaskCondDiff logo" class="logo-mark">
+                <img src="{{ url_for('static', filename='img/taskconddiff-wordmark.svg') }}" alt="TaskCondDiff wordmark" class="logo-wordmark">
+            </a>
+            <div class="nav-right">
+                <nav class="navbar-nav">
+                    <a href="{{ url_for('index') }}" class="nav-link {% if request.endpoint == 'index' %}active{% endif %}">
+                        <i class="fas fa-table-cells-large"></i>
+                        <span>Overview</span>
+                    </a>
+                    <a href="{{ url_for('inference_page') }}" class="nav-link {% if request.endpoint == 'inference_page' %}active{% endif %}">
+                        <i class="fas fa-wand-magic-sparkles"></i>
+                        <span>Inference</span>
+                    </a>
+                </nav>
+                <button id="themeToggle" class="theme-toggle" type="button" aria-label="Toggle light and dark theme">
+                    <i class="fas fa-moon"></i>
+                    <span>Dark</span>
+                </button>
+                <div id="systemStatus" class="system-status">
+                    <i class="fas fa-circle"></i>
+                    <span>Checking...</span>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <main>
+        {% block content %}{% endblock %}
+    </main>
+
+    <footer class="footer">
+        <img src="{{ url_for('static', filename='img/taskconddiff-wordmark.svg') }}" alt="TaskCondDiff wordmark" class="footer-wordmark">
+        <p><i class="fas fa-satellite-dish"></i> Cyber inference console for restoration tasks</p>
+    </footer>
+
+    <div id="loadingOverlay" class="loading-overlay hidden">
+        <div class="spinner"></div>
+        <div class="loading-text" id="loadingText">Processing...</div>
+    </div>
+
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    <script>
+    window.addEventListener('load', () => {
+        const overlay = document.getElementById('entryOverlay');
+        if (!overlay) return;
+        overlay.classList.add('entry-overlay-hidden');
+        setTimeout(() => overlay.remove(), 500);
+    });
+    </script>
+    {% block scripts %}{% endblock %}
+</body>
+</html>

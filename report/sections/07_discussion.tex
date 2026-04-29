@@ -1,0 +1,28 @@
+\subsection{What the conditioning buys you}
+The most striking effect of task conditioning is on the harder tasks ---
+deblurring and low-light enhancement --- where the same backbone without a
+task token tends to produce ``averaged'' outputs that look like a
+neutralised denoise. The 4-way embedding lets each block recover task-aware
+gain/bias, effectively partitioning capacity across tasks without per-task
+heads.
+
+\subsection{Frequency vs.\ perceptual loss}
+Focal Frequency Loss noticeably reduces ringing and high-frequency haze on
+super-resolution outputs (Table~\ref{tab:arch_abl}, C vs.\ B), at the cost
+of a small PSNR dip on flat regions. VGG perceptual loss further improves
+LPIPS but can introduce mild texture hallucinations on low-light images;
+$\lambda_v = 0.05$ keeps this balance acceptable.
+
+\subsection{Sampling efficiency}
+DDIM at $K = 100$ is more than $20\times$ faster than full DDPM with
+near-identical PSNR on three of four tasks. Confidence-adaptive sampling
+gives an additional 10--30\% speedup on easy inputs, but requires the
+confidence head to be co-trained from the start; we leave a fully integrated
+adaptive checkpoint for future work.
+
+\subsection{Limitations}
+We train at a fixed $256 \times 256$ patch size; full-image inference uses
+tile-based stitching. Compound corruptions (e.g.\ low-light \emph{and} blur)
+are not explicitly handled --- the user picks one task per pass. We expect
+that adding a small number of mixed-corruption training samples would extend
+the model gracefully.

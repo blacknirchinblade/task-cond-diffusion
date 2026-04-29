@@ -34,6 +34,8 @@ dataset:
 
 training:
   num_epochs: 500
+  early_stopping:
+    patience: 20
   logging:
     run_name: "exp02_multitask"
 

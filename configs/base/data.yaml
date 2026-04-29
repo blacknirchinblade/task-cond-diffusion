@@ -1,0 +1,84 @@
+data:
+  patch_size: 256
+  color_mode: "rgb"       # "rgb" or "grayscale"
+  normalize: true
+  value_range: [-1.0, 1.0]  # normalized pixel range
+
+  augmentation:
+    random_crop: true
+    random_flip_h: true
+    random_flip_v: true
+    random_rotate: true
+    rotate_angles: [0, 90, 180, 270]
+
+  tasks:
+    denoise:
+      enabled: true
+      train_dirs:
+        - "datasets/denoise/BSD400/train"
+      val_dirs:
+        - "datasets/denoise/SIDD/val_clean"
+      test_dirs:
+        - "datasets/denoise/BSD68/test"
+
+    deblur:
+      enabled: true
+      train_dirs:
+        - "datasets/deblur/GoPro/train/sharp"
+      val_dirs:
+        - "datasets/deblur/GoPro/val/sharp"
+      test_dirs:
+        - "datasets/deblur/GoPro/test/sharp"
+
+    superres:
+      enabled: true
+      train_dirs:
+        - "datasets/superres/DIV2K/train"
+      val_dirs:
+        - "datasets/superres/DIV2K/val"
+      test_dirs:
+        - "datasets/superres/Set5/test"
+        - "datasets/superres/Set14/test"
+        - "datasets/superres/Urban100/test"
+        - "datasets/superres/BSDS100/test"
+
+    lowlight:
+      enabled: true
+      train_dirs:
+        - "datasets/lowlight/LOL/train/low"
+      val_dirs:
+        - "datasets/lowlight/LOL/val/low"
+      test_dirs:
+        - "datasets/lowlight/LOL/eval15/low"
+
+  degradation:
+    denoise:
+      noise_type: "gaussian"
+      sigma_range: [10, 50]
+
+    deblur:
+      kernel_size_range: [7, 25]
+      angle_range: [0, 360]
+      intensity_range: [0.5, 1.5]
+
+    superres:
+      scale_factors: [2, 3, 4]
+      downsampling: "bicubic"
+
+    lowlight:
+      gamma_range: [2.0, 5.0]
+      exposure_range: [0.1, 0.5]
+
+    robust:
+      enabled: false
+      noise_types: ["gaussian", "poisson", "salt_pepper", "jpeg"]
+      sigma_range: [10, 50]
+      poisson_scale_range: [1.0, 5.0]
+      salt_pepper_prob_range: [0.01, 0.1]
+      jpeg_quality_range: [10, 40]
+
+  task_ids:
+    denoise: 0
+    deblur: 1
+    superres: 2
+    lowlight: 3

@@ -1,0 +1,41 @@
+\subsection{Datasets}
+We use one canonical training set per task and standard benchmarks for
+testing, summarised in Table~\ref{tab:datasets}. All inputs are cropped to
+$256 \times 256$ patches, normalised to $[-1, 1]$, and augmented with random
+crops and horizontal flips. Vertical flips and 90-degree rotations are
+intentionally disabled to preserve task-specific orientation cues.
+
+\begin{table}[t]
+\centering
+\caption{Datasets used for each task.}
+\label{tab:datasets}
+\begin{tabular}{@{}llll@{}}
+\toprule
+$\tau$ & Task & Train & Test \\
+\midrule
+0 & Denoise & BSD400 ($\sigma \!\in\![10,50]$) & BSD68 + SIDD val \\
+1 & Deblur  & GoPro paired                    & GoPro test \\
+2 & SR ($\times 4$) & DIV2K (bicubic LR)      & Set5 + Set14 + Urban100 + BSDS100 \\
+3 & Low-Light & LOL v1 paired                 & LOL eval15 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Implementation}
+The model is implemented in PyTorch~2.x. We use
+\texttt{torch.compile} (default mode), channels-last memory layout, and TF32
+on an RTX~5090 (24\,GB). Training uses our custom \texttt{trainer.py}, with
+atomic checkpoint saves, EMA weights, and persistent WandB run IDs for
+crash-resume. The full training/eval pipeline is reproduced by a single
+PowerShell script, \texttt{scripts/run\_all.ps1}.
+
+\subsection{Sampling}
+Unless otherwise stated, evaluation uses DDIM with $K = 100$ steps and
+$\eta = 0$. The web UI defaults to the per-task auto policy
+($K \in \{80, 120, 160, 100\}$).
+
+\subsection{Metrics}
+We report PSNR ($\uparrow$) and SSIM ($\uparrow$) on each test set.
+Where applicable we also report LPIPS ($\downarrow$) using the AlexNet
+backbone of \cite{lpips2018}. Numbers are computed on $\hat{x}_0$ rendered to
+8-bit RGB.

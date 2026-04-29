@@ -1,0 +1,327 @@
+{% extends "base.html" %}
+
+{% block title %}TaskCondDiff · One model. Four restoration tasks.{% endblock %}
+
+{% block content %}
+<div class="container">
+
+    <!-- ======================= HERO ======================= -->
+    <section class="hero-premium mt-2">
+        <div class="hero-premium-grid">
+            <div class="hero-stack">
+                <span class="eyebrow"><i class="fas fa-bolt"></i> Task-conditioned diffusion · multi-task restoration</span>
+                <h1>One diffusion model.<br>
+                    <span class="gradient-text">Four restoration tasks.</span><br>
+                    Built for clarity.
+                </h1>
+                <p class="lead">
+                    A single Task-Conditioned U-Net that denoises, deblurs, super-resolves and relights low-light images
+                    via conditional reverse diffusion — switched at inference time by a 4-way task token.
+                </p>
+                <div class="badge-row">
+                    <span class="badge badge-accent"><i class="fas fa-microchip"></i> RTX 5090 · AMP · TF32</span>
+                    <span class="badge badge-violet"><i class="fas fa-wave-square"></i> DDPM T=2000 · DDIM K=100</span>
+                    <span class="badge badge-pink"><i class="fas fa-layer-group"></i> Charbonnier + FFL + VGG</span>
+                    <span class="badge"><i class="fas fa-shield-halved"></i> EMA 0.9999</span>
+                </div>
+                <div class="btn-group" style="margin-top: 0.6rem;">
+                    <a href="{{ url_for('inference_page') }}" class="btn btn-primary btn-lg btn-shine">
+                        <i class="fas fa-play"></i> Launch Inference
+                    </a>
+                    <a href="https://github.com/blacknirchinblade/task-cond-diffusion" target="_blank" rel="noopener" class="btn btn-secondary btn-lg">
+                        <i class="fab fa-github"></i> Source on GitHub
+                    </a>
+                </div>
+            </div>
+
+            <div class="diffusion-bands-row">
+                <div class="diffusion-bands">
+                    <div class="diffusion-band"><span>x_0</span></div>
+                    <div class="diffusion-band"><span>x_t/4</span></div>
+                    <div class="diffusion-band"><span>x_t/2</span></div>
+                    <div class="diffusion-band"><span>x_3t/4</span></div>
+                    <div class="diffusion-band"><span>x_T</span></div>
+                </div>
+                <div class="diffusion-caption">
+                    <span>q(x_t | x_0): forward corruption</span>
+                    <span>noise &uarr;</span>
+                </div>
+                <p class="hero-note">
+                    Reverse process p<sub>&theta;</sub>(x<sub>t-1</sub> | x<sub>t</sub>, y, &tau;) is the trained network — guided by
+                    the degraded image y and a task token &tau; &isin; {0..3}.
+                </p>
+            </div>
+        </div>
+    </section>
+
+    <!-- ======================= METRIC RIBBON ======================= -->
+    <section class="metric-ribbon mt-4">
+        <div class="metric"><strong id="kpiGpuCount">--</strong><span>GPU Devices</span></div>
+        <div class="metric"><strong id="kpiCheckpointCount">--</strong><span>Checkpoints</span></div>
+        <div class="metric"><strong id="kpiInferenceCount">--</strong><span>Recent Inferences</span></div>
+        <div class="metric"><strong>4</strong><span>Tasks</span></div>
+        <div class="metric"><strong>2000</strong><span>DDPM Steps</span></div>
+        <div class="metric"><strong>256<sup>2</sup></strong><span>Patch Size</span></div>
+    </section>
+
+    <!-- ======================= TASKS RAIL ======================= -->
+    <section class="section-head">
+        <div>
+            <p class="head-eyebrow">// Restoration Tasks</p>
+            <h3>One token switches the goal</h3>
+        </div>
+        <span class="text-muted" style="font-size:0.82rem;">configs/base/dataset.yaml &middot; task_ids</span>
+    </section>
+    <div class="task-rail">
+        <article class="task-card-pro">
+            <span class="task-corp">tau = 0</span>
+            <img src="{{ url_for('static', filename='img/task-denoise.svg') }}" alt="Denoise icon">
+            <h5>Denoise</h5>
+            <p>Gaussian / Poisson / SPN / JPEG · BSD400 train, BSD68 test, SIDD val.</p>
+        </article>
+        <article class="task-card-pro">
+            <span class="task-corp">tau = 1</span>
+            <img src="{{ url_for('static', filename='img/task-deblur.svg') }}" alt="Deblur icon">
+            <h5>Deblur</h5>
+            <p>Real motion blur · GoPro paired sharp/blur scenes.</p>
+        </article>
+        <article class="task-card-pro">
+            <span class="task-corp">tau = 2</span>
+            <img src="{{ url_for('static', filename='img/task-superres.svg') }}" alt="Super-res icon">
+            <h5>Super-Resolution</h5>
+            <p>x4 bicubic LR &rarr; HR · DIV2K train, Set5/Set14/Urban100/BSDS100 test.</p>
+        </article>
+        <article class="task-card-pro">
+            <span class="task-corp">tau = 3</span>
+            <img src="{{ url_for('static', filename='img/task-lowlight.svg') }}" alt="Low-light icon">
+            <h5>Low-Light Enhance</h5>
+            <p>Real low/high pairs · LOL v1 train + eval15 test.</p>
+        </article>
+    </div>
+
+    <!-- ======================= ARCHITECTURE DIAGRAM ======================= -->
+    <section class="section-head">
+        <div>
+            <p class="head-eyebrow">// Architecture</p>
+            <h3>Task-Conditioned U-Net &middot; epsilon prediction</h3>
+        </div>
+        <span class="text-muted" style="font-size:0.82rem;">FiLM / AdaGN &middot; 4-task embed = 128</span>
+    </section>
+    <div class="diagram-card">
+        <img src="{{ url_for('static', filename='img/architecture-unet.svg') }}" alt="Task-Conditioned U-Net" style="width:100%;height:auto;">
+        <p class="diagram-caption">
+            x<sub>t</sub> &Vert; y &rarr; encoder/decoder with skip connections; conditioning rail injects (t, &tau;) as scale+shift at every block (FiLM / AdaGN).
+        </p>
+    </div>
+
+    <!-- ======================= DIFFUSION FLOW ======================= -->
+    <div class="diagram-card mt-3">
+        <img src="{{ url_for('static', filename='img/diffusion-flow.svg') }}" alt="Diffusion forward and reverse processes" style="width:100%;height:auto;">
+        <p class="diagram-caption">
+            Forward q(x<sub>t</sub> | x<sub>0</sub>) is closed-form; reverse p<sub>&theta;</sub> is learned. Sample with DDPM, DDIM (eta=0), or
+            confidence-adaptive early stopping.
+        </p>
+    </div>
+
+    <!-- ======================= MATH TILES ======================= -->
+    <section class="section-head">
+        <div>
+            <p class="head-eyebrow">// The Math</p>
+            <h3>What the model actually learns</h3>
+        </div>
+    </section>
+    <div class="math-grid">
+        <article class="math-tile">
+            <h5>Forward (closed-form)</h5>
+<pre>x_t = sqrt(alpha_bar_t) * x_0
+    + sqrt(1 - alpha_bar_t) * eps,
+eps ~ N(0, I)</pre>
+            <p>Cosine beta schedule, T = 2000. alpha_bar_t = prod(1 - beta_s).</p>
+        </article>
+
+        <article class="math-tile">
+            <h5>Training objective</h5>
+<pre>L_eps = E_{x_0, t, eps, y, tau} [
+    || eps - eps_theta(x_t, t, y, tau) ||_2^2
+]</pre>
+            <p>Plus Charbonnier in pixel space, Focal Frequency loss, and VGG16 perceptual loss.</p>
+        </article>
+
+        <article class="math-tile">
+            <h5>Reverse mean (DDPM)</h5>
+<pre>mu_theta(x_t, t)
+  = (1/sqrt(alpha_t)) *
+    ( x_t - (1-alpha_t)/sqrt(1-alpha_bar_t)
+            * eps_theta )</pre>
+            <p>Plug in the predicted noise; sample with variance sigma_t^2 = beta_t.</p>
+        </article>
+
+        <article class="math-tile">
+            <h5>DDIM sampler (eta = 0)</h5>
+<pre>x_{t-1} =
+  sqrt(alpha_bar_{t-1}) * x_hat_0
+  + sqrt(1 - alpha_bar_{t-1}) * eps_theta</pre>
+            <p>Deterministic; allows K &lt;&lt; T (default 100) for fast inference.</p>
+        </article>
+
+        <article class="math-tile">
+            <h5>Conditioning (FiLM / AdaGN)</h5>
+<pre>h' = scale(t,tau) * GN(h)
+   + shift(t,tau)
+embed(tau in {0..3}) -&gt; MLP -&gt; (s,b)</pre>
+            <p>Task token broadcasts to every residual block — gates features per task.</p>
+        </article>
+
+        <article class="math-tile">
+            <h5>Confidence-adaptive stop</h5>
+<pre>stop when c_phi(x_t) &gt;= tau_c
+(default tau_c = 0.95, after warmup)</pre>
+            <p>Optional inference accelerator on adaptive-ready checkpoints.</p>
+        </article>
+    </div>
+
+    <!-- ======================= PILLARS ======================= -->
+    <section class="section-head">
+        <div>
+            <p class="head-eyebrow">// Why This Design</p>
+            <h3>Engineering pillars</h3>
+        </div>
+    </section>
+    <div class="pillar-grid">
+        <article class="pillar">
+            <i class="fas fa-shapes"></i>
+            <h4>Task-conditioned</h4>
+            <p>4 tasks, one shared U-Net. AdaGN scale+shift gates blocks per task — no per-task heads, no fine-tuning at inference.</p>
+        </article>
+        <article class="pillar">
+            <i class="fas fa-bolt"></i>
+            <h4>Fast in practice</h4>
+            <p>DDIM at K=100 is 20x faster than full DDPM with negligible PSNR loss. AMP + TF32 + channels-last + torch.compile.</p>
+        </article>
+        <article class="pillar">
+            <i class="fas fa-wave-square"></i>
+            <h4>Loss in three views</h4>
+            <p>Charbonnier (pixel) + Focal Frequency (spectral) + VGG16 perceptual — gives sharp results and stable training.</p>
+        </article>
+        <article class="pillar">
+            <i class="fas fa-rotate"></i>
+            <h4>Resumable</h4>
+            <p>Atomic best.pt + latest.pt, EMA weights stored, WandB run_id persisted across crashes.</p>
+        </article>
+        <article class="pillar">
+            <i class="fas fa-scale-balanced"></i>
+            <h4>Adaptive sampler</h4>
+            <p>Per-task DDIM step policy + optional confidence head for early stopping when output is confident.</p>
+        </article>
+        <article class="pillar">
+            <i class="fas fa-flask"></i>
+            <h4>Reproducible</h4>
+            <p>OmegaConf configs, fixed seed, single run_all.ps1 from env to UI for the full ablation suite.</p>
+        </article>
+    </div>
+
+    <!-- ======================= INFERENCE PIPELINE ======================= -->
+    <section class="section-head">
+        <div>
+            <p class="head-eyebrow">// Realtime Pipeline</p>
+            <h3>From upload to restored output</h3>
+        </div>
+    </section>
+    <div class="pipeline">
+        <article class="step-tile">
+            <h5>Upload &amp; preprocess</h5>
+            <p>Resize to 256<sup>2</sup>, normalize to [-1, 1]. RGB only.</p>
+        </article>
+        <article class="step-tile">
+            <h5>Pick task &amp; sampler</h5>
+            <p>Single task or all-4. DDIM auto / manual / DDPM / confidence-adaptive.</p>
+        </article>
+        <article class="step-tile">
+            <h5>Reverse diffusion</h5>
+            <p>K iterations of epsilon_theta, conditioned on (t, tau) at every block.</p>
+        </article>
+        <article class="step-tile">
+            <h5>Post &amp; render</h5>
+            <p>Inverse normalize, clamp, return PNG. Side-by-side input/output panel.</p>
+        </article>
+        <article class="step-tile">
+            <h5>History replay</h5>
+            <p>Recent runs stored in inference_history.jsonl &mdash; click any to reload.</p>
+        </article>
+    </div>
+
+    <!-- ======================= DDIM POLICY ======================= -->
+    <section class="card mt-4">
+        <div class="card-header">
+            <i class="fas fa-gauge-high"></i>
+            <h2>DDIM Step Policy</h2>
+        </div>
+        <div class="table-wrap">
+            <table class="policy-table">
+                <thead>
+                    <tr>
+                        <th>Mode</th>
+                        <th>Behavior</th>
+                        <th>When to use</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td>Auto (Recommended)</td>
+                        <td>Denoise 80 &middot; Deblur 120 &middot; Super-Res 160 &middot; Low-Light 100</td>
+                        <td>Best default for demo speed vs quality</td>
+                    </tr>
+                    <tr>
+                        <td>Manual</td>
+                        <td>User-selected DDIM steps (10-200)</td>
+                        <td>Fine-tune quality / runtime per image</td>
+                    </tr>
+                    <tr>
+                        <td>DDPM</td>
+                        <td>Full reverse process (T=2000)</td>
+                        <td>Reference-quality baseline path</td>
+                    </tr>
+                    <tr>
+                        <td>Confidence Adaptive</td>
+                        <td>Early stop when c<sub>&phi;</sub>(x<sub>t</sub>) &ge; &tau;_c (default 0.95)</td>
+                        <td>Adaptive-ready checkpoints only</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <!-- ======================= QUICK COMMAND ======================= -->
+    <section class="card mt-4">
+        <div class="card-header">
+            <i class="fas fa-terminal"></i>
+            <h2>Realtime Preview Command</h2>
+        </div>
+        <pre class="code-block">conda run -n aip_diffusion python web_ui/app.py --port 5000 --debug</pre>
+        <p class="text-muted mt-2" style="font-size:0.82rem;">
+            Or run the full reproducible pipeline: <code>.\scripts\run_all.ps1</code>
+        </p>
+    </section>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', async () => {
+    try {
+        const [healthResp, ckptResp, historyResp] = await Promise.all([
+            fetch('/api/health'),
+            fetch('/api/checkpoints'),
+            fetch('/api/inference/history?limit=100'),
+        ]);
+        const health = await healthResp.json();
+        const checkpoints = await ckptResp.json();
+        const history = await historyResp.json();
+        document.getElementById('kpiGpuCount').textContent = String(health.gpu_count || 0);
+        document.getElementById('kpiCheckpointCount').textContent = String((checkpoints.checkpoints || []).length);
+        document.getElementById('kpiInferenceCount').textContent = String((history.history || []).length);
+    } catch (e) { console.error('Failed to load overview KPIs:', e); }
+});
+</script>
+{% endblock %}

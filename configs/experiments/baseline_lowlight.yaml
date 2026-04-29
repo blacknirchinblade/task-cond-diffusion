@@ -1,0 +1,13 @@
+# Baseline Low-Light Enhancement — Single-task Palette-style diffusion
+# Usage: python scripts/train.py --config configs/experiments/baseline_lowlight.yaml
+# Training params inherited from configs/base/training.yaml (epochs=10000, early stopping)
+
+model:
+  task_conditioning:
+    enabled: false
+
+dataset:
+  tasks:
+    - lowlight
+
+output_dir: "results/baseline_lowlight"

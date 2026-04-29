@@ -1,13 +1,12 @@
 """
 tests.test_inference
 =====================
-Unit tests for taskcond_diffusion.inference (Phase 9).
+Unit tests for InferencePipeline.
 
-Coverage
---------
-- Inferencer     : restore_tensor shape, clamp behavior, from_checkpoint,
-                   eval mode, repr
-- Visualizer     : make_grid_tensor shape, output range, save_grid file
+Run::
+
+    cd TaskCondDiff
+    pytest tests/test_inference.py -v
 """
 
 from __future__ import annotations
@@ -18,167 +17,171 @@ from pathlib import Path
 import pytest
 import torch
 import torch.nn as nn
+import numpy as np
 from omegaconf import OmegaConf
+from PIL import Image
 
-from taskcond_diffusion.inference import Inferencer, Visualizer
+from inference import InferencePipeline, create_inference_pipeline
 
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
+# ─── Fixtures ────────────────────────────────────────────────────────────────
 
 class _TinyModel(nn.Module):
+    """Minimal model stub for inference tests."""
     def __init__(self):
         super().__init__()
         self.conv = nn.Conv2d(6, 3, 3, padding=1)
 
-    def forward(self, x, t, task_id=None, text_embed=None):
+    def forward(self, x, t, condition, task_id=None):
+        # Input has 6 channels (concatenated), output 3
         return self.conv(x)
 
 
-class _MockDiffusion:
+class _MockReverseDiffusion:
+    """Mock diffusion that returns a zero tensor matching the shape."""
     num_timesteps = 10
-    alphas_cumprod = torch.linspace(0.99, 0.01, 10)
+    config = type("Cfg", (), {"sampling": type("Samp", (), {"method": "ddim"})()})()
 
-    def sample(self, model, shape, condition, task_id, num_steps=5):
+    def sample(self, model, shape, condition, task_id=None, method=None):
         return torch.zeros(shape, device=condition.device)
 
 
-def _make_cfg(**kwargs):
-    base = {"num_steps": 3, "image_size": 16, "clamp_output": True}
-    base.update(kwargs)
-    return OmegaConf.create(base)
+def _make_full_cfg():
+    """Create a full config sufficient for InferencePipeline init."""
+    return OmegaConf.create({
+        "model": {
+            "in_channels": 6, "out_channels": 3, "base_channels": 32,
+            "channel_multipliers": [1, 2], "num_res_blocks": 1,
+            "attention_resolutions": [8], "dropout": 0.0, "num_heads": 4,
+            "use_scale_shift_norm": True, "time_embed_dim": 128,
+            "use_flash_attention": False,
+            "task_conditioning": {"enabled": True, "num_tasks": 4, "task_embed_dim": 32},
+        },
+        "diffusion": {
+            "num_timesteps": 10, "beta_schedule": "linear",
+            "beta_start": 1e-4, "beta_end": 0.02,
+            "sampling": {"method": "ddim", "ddim_steps": 5, "ddim_eta": 0.0},
+        },
+        "dataset": {
+            "task_ids": {"denoise": 0, "deblur": 1, "superres": 2, "lowlight": 3},
+        },
+        "data": {"value_range": [-1.0, 1.0]},
+    })
 
 
-# ===========================================================================
-# Inferencer
-# ===========================================================================
+# ─── InferencePipeline ────────────────────────────────────────────────────────
 
-class TestInferencer:
-    def _make_infer(self, **cfg_kwargs):
-        model     = _TinyModel()
-        diffusion = _MockDiffusion()
-        return Inferencer(model, diffusion, _make_cfg(**cfg_kwargs))
+class TestInferencePipeline:
+    def _make_pipeline(self, device=None):
+        model = _TinyModel()
+        diffusion = _MockReverseDiffusion()
+        return InferencePipeline(model, diffusion, device=device)
 
     def test_restore_tensor_shape(self):
-        infer     = self._make_infer()
-        condition = torch.rand(2, 3, 16, 16) * 2 - 1   # [-1, 1]
-        task_id   = torch.zeros(2, dtype=torch.long)
-        restored  = infer.restore_tensor(condition, task_id)
+        infer = self._make_pipeline()
+        condition = torch.rand(2, 3, 16, 16) * 2 - 1  # [-1, 1]
+        restored = infer.restore(condition, task="denoise", return_tensor=True)
         assert restored.shape == condition.shape
 
     def test_output_clamped(self):
-        infer     = self._make_infer(clamp_output=True)
+        infer = self._make_pipeline()
         condition = torch.rand(2, 3, 16, 16) * 2 - 1
-        task_id   = torch.zeros(2, dtype=torch.long)
-        restored  = infer.restore_tensor(condition, task_id)
+        restored = infer.restore(condition, task="denoise", return_tensor=True)
+        # Mock returns zeros, which are within [-1, 1]
         assert restored.min() >= -1.0 - 1e-6
-        assert restored.max() <=  1.0 + 1e-6
+        assert restored.max() <= 1.0 + 1e-6
 
     def test_model_in_eval_mode(self):
-        infer = self._make_infer()
+        infer = self._make_pipeline()
         assert not infer.model.training
 
     def test_single_sample(self):
-        infer     = self._make_infer()
+        infer = self._make_pipeline()
         condition = torch.rand(1, 3, 16, 16) * 2 - 1
-        task_id   = torch.tensor([0])
-        restored  = infer.restore_tensor(condition, task_id)
+        restored = infer.restore(condition, task="denoise", return_tensor=True)
         assert restored.shape == (1, 3, 16, 16)
 
-    def test_repr_contains_inferencer(self):
-        infer = self._make_infer()
-        assert "Inferencer" in repr(infer)
+    def test_task_by_name(self):
+        infer = self._make_pipeline()
+        condition = torch.rand(1, 3, 16, 16) * 2 - 1
+        for task_name in ["denoise", "deblur", "superres", "lowlight"]:
+            restored = infer.restore(condition, task=task_name, return_tensor=True)
+            assert restored.shape == (1, 3, 16, 16)
+
+    def test_task_by_id(self):
+        infer = self._make_pipeline()
+        condition = torch.rand(1, 3, 16, 16) * 2 - 1
+        for task_id in [0, 1, 2, 3]:
+            restored = infer.restore(condition, task=task_id, return_tensor=True)
+            assert restored.shape == (1, 3, 16, 16)
+
+    def test_unknown_task_name_raises(self):
+        infer = self._make_pipeline()
+        condition = torch.rand(1, 3, 16, 16) * 2 - 1
+        with pytest.raises(ValueError, match="Unknown task"):
+            infer.restore(condition, task="unknown_task")
+
+    def test_unknown_task_id_raises(self):
+        infer = self._make_pipeline()
+        condition = torch.rand(1, 3, 16, 16) * 2 - 1
+        with pytest.raises(ValueError, match="Task ID must be one of"):
+            infer.restore(condition, task=99)
+
+    def test_invalid_input_type_raises(self):
+        infer = self._make_pipeline()
+        with pytest.raises(TypeError):
+            infer.restore("not_an_image", task="denoise")
 
     def test_from_checkpoint_loads_weights(self, tmp_path):
-        model     = _TinyModel()
-        diffusion = _MockDiffusion()
-        cfg       = _make_cfg()
+        model = _TinyModel()
+        diffusion = _MockReverseDiffusion()
+        cfg = _make_full_cfg()
 
-        # Save a minimal checkpoint
+        # Save a minimal checkpoint with config
         ckpt_path = tmp_path / "model.pt"
-        torch.save({"model_state": model.state_dict()}, ckpt_path)
+        torch.save({
+            "model_state_dict": model.state_dict(),
+            "config": OmegaConf.to_container(cfg, resolve=True),
+        }, ckpt_path)
 
-        infer = Inferencer.from_checkpoint(ckpt_path, _TinyModel(), diffusion, cfg)
-        assert isinstance(infer, Inferencer)
+        infer = InferencePipeline.from_checkpoint(
+            ckpt_path,
+            model_cls=_TinyModel,
+            diffusion_cls=_MockReverseDiffusion,
+            model_config={},
+            diffusion_config={},
+        )
+        assert isinstance(infer, InferencePipeline)
 
     def test_from_checkpoint_nonexistent_raises(self, tmp_path):
         with pytest.raises(FileNotFoundError):
-            Inferencer.from_checkpoint(
-                tmp_path / "ghost.pt", _TinyModel(), _MockDiffusion(), _make_cfg()
+            InferencePipeline.from_checkpoint(
+                tmp_path / "ghost.pt",
+                model_cls=_TinyModel,
+                diffusion_cls=_MockReverseDiffusion,
+                model_config={},
+                diffusion_config={},
             )
 
-    def test_uses_ddpm_fallback_when_no_sample(self):
-        """If diffusion has no .sample(), falls back to _ddpm_loop."""
-        class _NosampleDiff:
-            num_timesteps = 5
-            alphas_cumprod = torch.linspace(0.99, 0.1, 5)
-        model     = _TinyModel()
-        infer     = Inferencer(model, _NosampleDiff(), _make_cfg(num_steps=3))
-        condition = torch.rand(1, 3, 16, 16) * 2 - 1
-        task_id   = torch.tensor([0])
-        restored  = infer.restore_tensor(condition, task_id)
-        assert restored.shape == (1, 3, 16, 16)
+    def test_restore_numpy_input(self):
+        infer = self._make_pipeline()
+        img_np = np.random.randint(0, 255, (16, 16, 3), dtype=np.uint8)
+        result = infer.restore(img_np, task="denoise")
+        assert isinstance(result, np.ndarray)
+        assert result.ndim == 3  # HWC
 
+    def test_restore_pil_input(self):
+        infer = self._make_pipeline()
+        img = Image.fromarray(np.random.randint(0, 255, (16, 16, 3), dtype=np.uint8))
+        result = infer.restore(img, task="denoise")
+        assert isinstance(result, np.ndarray)
 
-# ===========================================================================
-# Visualizer
-# ===========================================================================
-
-class TestVisualizer:
-    @pytest.fixture(autouse=True)
-    def skip_no_torchvision(self):
-        pytest.importorskip("torchvision")
-        pytest.importorskip("PIL")
-
-    def test_make_grid_tensor_shape(self, tmp_path):
-        vis      = Visualizer(output_dir=tmp_path)
-        degraded = torch.rand(4, 3, 16, 16) * 2 - 1
-        restored = torch.rand(4, 3, 16, 16) * 2 - 1
-        grid     = vis.make_grid_tensor(degraded, restored)
-        assert grid.ndim == 3       # (C, H', W')
-        assert grid.shape[0] == 3   # RGB
-
-    def test_make_grid_tensor_with_target(self, tmp_path):
-        vis      = Visualizer(output_dir=tmp_path)
-        degraded = torch.rand(2, 3, 16, 16) * 2 - 1
-        restored = torch.rand(2, 3, 16, 16) * 2 - 1
-        target   = torch.rand(2, 3, 16, 16) * 2 - 1
-        grid     = vis.make_grid_tensor(degraded, restored, target)
-        assert grid.ndim == 3
-
-    def test_make_grid_tensor_range_0_1(self, tmp_path):
-        vis      = Visualizer(output_dir=tmp_path)
-        degraded = torch.rand(2, 3, 16, 16) * 2 - 1
-        restored = torch.rand(2, 3, 16, 16) * 2 - 1
-        grid     = vis.make_grid_tensor(degraded, restored)
-        assert grid.min() >= 0.0 - 1e-5
-        assert grid.max() <= 1.0 + 1e-5
-
-    def test_save_grid_creates_file(self, tmp_path):
-        vis      = Visualizer(output_dir=tmp_path)
-        degraded = torch.rand(2, 3, 16, 16) * 2 - 1
-        restored = torch.rand(2, 3, 16, 16) * 2 - 1
-        path     = vis.save_grid(degraded, restored, step=100, prefix="test")
-        assert path.exists()
-        assert path.suffix == ".png"
-
-    def test_save_grid_with_target(self, tmp_path):
-        vis      = Visualizer(output_dir=tmp_path)
-        deg      = torch.rand(2, 3, 16, 16) * 2 - 1
-        res      = torch.rand(2, 3, 16, 16) * 2 - 1
-        tgt      = torch.rand(2, 3, 16, 16) * 2 - 1
-        path     = vis.save_grid(deg, res, tgt, step=200, prefix="full")
-        assert path.exists()
-
-    def test_max_samples_limits_rows(self, tmp_path):
-        vis      = Visualizer(output_dir=tmp_path, max_samples=2)
-        degraded = torch.rand(8, 3, 16, 16) * 2 - 1
-        restored = torch.rand(8, 3, 16, 16) * 2 - 1
-        grid     = vis.make_grid_tensor(degraded, restored)
-        # Grid width is max_samples * ncols; we just check it's smaller than 8
-        assert grid.ndim == 3
-
-    def test_repr(self, tmp_path):
-        vis = Visualizer(output_dir=tmp_path)
-        assert "Visualizer" in repr(vis)
+    def test_restore_batch(self):
+        infer = self._make_pipeline()
+        images = [
+            np.random.randint(0, 255, (16, 16, 3), dtype=np.uint8)
+            for _ in range(3)
+        ]
+        results = infer.restore_batch(images, task="denoise", batch_size=2)
+        assert len(results) == 3
+        assert all(isinstance(r, np.ndarray) for r in results)

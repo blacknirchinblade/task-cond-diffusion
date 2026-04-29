@@ -1,0 +1,26 @@
+loss:
+  spatial:
+    name: "l1"            # "l1" or "l2"
+    weight: 1.0
+
+  frequency:
+    enabled: false
+    weight: 0.1
+    type: "fft_l1"        # "fft_l1" or "fft_l2" or "focal_frequency"
+    eps: 1e-8             # numerical stability constant
+    log_matrix: false     # use log scaling for focal frequency loss
+
+  perceptual:
+    enabled: false
+    weight: 0.01
+    net: "vgg16"
+    layers: ["relu2_2", "relu3_3", "relu4_3"]
+    loss_type: "l1"       # "l1" or "l2"
+    normalize_input: true  # normalize inputs to ImageNet statistics
+
+  confidence:
+    enabled: false
+    weight: 0.01
+    mode: "regression"     # "regression" or "binary"
+    quality_metric: "mse"  # "mse" or "psnr"
+    quality_threshold: 0.1 # for binary mode

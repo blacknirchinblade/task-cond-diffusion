@@ -1,204 +1,365 @@
 #!/usr/bin/env bash
-# =============================================================================
-# scripts/download_datasets.sh
-# Downloads all datasets required for Task-Conditioned Diffusion training.
-#
-# Usage:
-#   chmod +x scripts/download_datasets.sh
-#   ./scripts/download_datasets.sh --root datasets/ --tasks all
-#   ./scripts/download_datasets.sh --root datasets/ --tasks denoise,superres
-#
-# Requirements: wget, unzip, tar (all standard on Linux/macOS)
-# =============================================================================
-
+# Download and organize all datasets for TaskCondDiff
+# Usage: bash scripts/download_datasets.sh
 set -euo pipefail
 
-# ── Defaults ──────────────────────────────────────────────────────────────────
-ROOT="datasets"
-TASKS="all"
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+DATASETS_DIR="${PROJECT_ROOT}/datasets"
+TMP_DIR="${PROJECT_ROOT}/.tmp_downloads"
+mkdir -p "$TMP_DIR"
 
-# ── Argument Parsing ──────────────────────────────────────────────────────────
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --root)   ROOT="$2";  shift 2 ;;
-    --tasks)  TASKS="$2"; shift 2 ;;
-    *) echo "Unknown argument: $1"; exit 1 ;;
-  esac
-done
+echo "==============================================="
+echo " TaskCondDiff Dataset Downloader"
+echo " Project root: ${PROJECT_ROOT}"
+echo "==============================================="
 
-log()  { echo "[$(date '+%H:%M:%S')] $*"; }
-warn() { echo "[WARN] $*" >&2; }
+# ──────────────────────────────────────────────────
+# 1. BSD400 (Training) + BSD68 (Testing) — Denoising
+# ──────────────────────────────────────────────────
+download_bsd() {
+    echo ""
+    echo "[1/7] Downloading BSD400 + BSD68 for denoising..."
 
-mkdir -p "$ROOT"
+    local DENOISE_DIR="${DATASETS_DIR}/denoise"
+    mkdir -p "${DENOISE_DIR}/BSD400/train" "${DENOISE_DIR}/BSD68/test"
 
-# =============================================================================
-# 1. DENOISING DATASETS
-# =============================================================================
-download_denoising() {
-  log "=== Denoising Datasets ==="
+    # BSD68 — standard 68-image denoising test set (color version CBSD68)
+    if [ -z "$(ls -A "${DENOISE_DIR}/BSD68/test" 2>/dev/null)" ]; then
+        echo "  Downloading CBSD68 test set..."
+        cd "$TMP_DIR"
+        if [ ! -d "BSD68_repo" ]; then
+            git clone --depth 1 https://github.com/clausmichele/CBSD68-dataset.git BSD68_repo 2>/dev/null || true
+        fi
+        if [ -d "BSD68_repo/CBSD68" ]; then
+            cp BSD68_repo/CBSD68/*.png "${DENOISE_DIR}/BSD68/test/" 2>/dev/null || true
+        fi
+        echo "  BSD68 test: $(ls "${DENOISE_DIR}/BSD68/test" 2>/dev/null | wc -l) images"
+    else
+        echo "  BSD68 already exists, skipping."
+    fi
 
-  # ── BSD68 ──────────────────────────────────────────────────────────────────
-  # Reference: Martin et al., ICCV 2001. Standard 68-image grayscale benchmark.
-  log " -> BSD68"
-  mkdir -p "$ROOT/denoise/BSD68"
-  wget -q --show-progress -O "$ROOT/denoise/BSD68.zip" \
-    "https://github.com/cszn/FFDNet/raw/master/testsets/BSD68.zip" || \
-  warn "BSD68: direct link may be unavailable. Download manually from:"
-  warn "  https://www2.eecs.berkeley.edu/Research/Projects/CS/vision/bsds/"
-  [ -f "$ROOT/denoise/BSD68.zip" ] && unzip -q "$ROOT/denoise/BSD68.zip" -d "$ROOT/denoise/" && rm "$ROOT/denoise/BSD68.zip"
-
-  # ── SIDD (Smartphone Image Denoising Dataset) ──────────────────────────────
-  # Reference: Abdelhamed et al., CVPR 2018.
-  # Download from: https://www.eecs.yorku.ca/~kamel/sidd/
-  log " -> SIDD (manual download required)"
-  mkdir -p "$ROOT/denoise/SIDD/train"
-  mkdir -p "$ROOT/denoise/SIDD/val"
-  warn "SIDD requires registration. Download from:"
-  warn "  https://www.eecs.yorku.ca/~kamel/sidd/dataset.php"
-  warn "  Place: SIDD_Medium_Raw/Data/ → $ROOT/denoise/SIDD/train/"
-  warn "  Place: SIDD_Validation/ → $ROOT/denoise/SIDD/val/"
-
-  # ── DND (Darmstadt Noise Dataset) ─────────────────────────────────────────
-  # Reference: Plotz & Roth, CVPR 2017.
-  # Download from: https://noise.visinf.tu-darmstadt.de/
-  log " -> DND (manual download required)"
-  mkdir -p "$ROOT/denoise/DND"
-  warn "DND requires form submission. Download from:"
-  warn "  https://noise.visinf.tu-darmstadt.de/downloads/"
-  warn "  Place contents → $ROOT/denoise/DND/"
+    # BSD400 — 400-image training set from DnCNN
+    if [ -z "$(ls -A "${DENOISE_DIR}/BSD400/train" 2>/dev/null)" ]; then
+        echo "  Downloading BSD400 training set..."
+        cd "$TMP_DIR"
+        if [ ! -f "Train400.zip" ]; then
+            wget -q --show-progress -O Train400.zip \
+                "https://github.com/cszn/DnCNN/raw/master/TrainingCodes/DnCNN_TrainingCodes_v1.0/data/Train400.zip" 2>/dev/null || true
+        fi
+        if [ -f "Train400.zip" ]; then
+            unzip -qo Train400.zip -d Train400_extract 2>/dev/null || true
+            find Train400_extract -type f \( -name "*.png" -o -name "*.jpg" -o -name "*.bmp" \) \
+                -exec cp {} "${DENOISE_DIR}/BSD400/train/" \; 2>/dev/null || true
+        fi
+        echo "  BSD400 train: $(ls "${DENOISE_DIR}/BSD400/train" 2>/dev/null | wc -l) images"
+    else
+        echo "  BSD400 already exists, skipping."
+    fi
 }
 
-# =============================================================================
-# 2. DEBLURRING DATASETS
-# =============================================================================
-download_deblur() {
-  log "=== Deblurring Datasets ==="
+# ──────────────────────────────────────────────────
+# 2. SIDD — Smartphone Image Denoising Dataset
+# ──────────────────────────────────────────────────
+download_sidd() {
+    echo ""
+    echo "[2/7] Downloading SIDD for denoising..."
 
-  # ── GoPro ─────────────────────────────────────────────────────────────────
-  # Reference: Nah et al., CVPR 2017. 3214 pairs (train+test).
-  log " -> GoPro"
-  mkdir -p "$ROOT/deblur/GoPro"
-  log "    Downloading GoPro (9.4 GB) — this may take a while..."
-  wget -q --show-progress -O "$ROOT/deblur/GoPro.zip" \
-    "https://seungjunnah.github.io/Datasets/gopro_large.zip" || {
-    warn "Primary link failed. Try Google Drive:"
-    warn "  https://drive.google.com/file/d/1y4wvPdOG3mojpFCHTqLgriexhbjoWVkK"
-    warn "  Place extracted folder → $ROOT/deblur/GoPro/"
-  }
-  [ -f "$ROOT/deblur/GoPro.zip" ] && {
-    unzip -q "$ROOT/deblur/GoPro.zip" -d "$ROOT/deblur/"
-    rm "$ROOT/deblur/GoPro.zip"
-  }
+    local SIDD_DIR="${DATASETS_DIR}/denoise/SIDD"
+    mkdir -p "${SIDD_DIR}/train" "${SIDD_DIR}/val" "${SIDD_DIR}/test"
 
-  # ── HIDE (additional deblur data) ─────────────────────────────────────────
-  # Reference: Shen et al., ICCV 2019.
-  log " -> HIDE (supplementary deblur, manual)"
-  warn "HIDE dataset: https://github.com/joanshen0508/HA_deblur"
-  warn "  Place extracted → $ROOT/deblur/HIDE/"
+    if [ -z "$(ls -A "${SIDD_DIR}/val" 2>/dev/null)" ]; then
+        echo "  SIDD requires manual download from https://www.eecs.yorku.ca/~karim/sidd/dataset.php"
+        echo "  Download SIDD-Medium Dataset (sRGB) and extract to ${SIDD_DIR}/"
+        echo "  Place noisy+clean pairs in train/, val/, test/ subfolders."
+        echo "  Skipping automatic download for now (using BSD400 as primary denoising training data)."
+    else
+        echo "  SIDD already exists, skipping."
+    fi
 }
 
-# =============================================================================
-# 3. SUPER-RESOLUTION DATASETS
-# =============================================================================
-download_superres() {
-  log "=== Super-Resolution Datasets ==="
+# ──────────────────────────────────────────────────
+# 3. GoPro — Motion Deblurring Dataset
+# ──────────────────────────────────────────────────
+download_gopro() {
+    echo ""
+    echo "[3/7] Downloading GoPro for deblurring..."
 
-  # ── DIV2K ─────────────────────────────────────────────────────────────────
-  # Reference: Agustsson & Timofte, CVPR Workshop (NTIRE) 2017.
-  # 800 training + 100 validation high-res images.
-  log " -> DIV2K train HR"
-  mkdir -p "$ROOT/superres/DIV2K/train"
-  wget -q --show-progress -O "$ROOT/superres/DIV2K_train_HR.zip" \
-    "http://data.vision.ee.ethz.ch/cvl/DIV2K/DIV2K_train_HR.zip"
-  unzip -q "$ROOT/superres/DIV2K_train_HR.zip" -d "$ROOT/superres/DIV2K/train/"
-  rm "$ROOT/superres/DIV2K_train_HR.zip"
+    local GOPRO_DIR="${DATASETS_DIR}/deblur/GoPro"
+    mkdir -p "${GOPRO_DIR}/train/blur" "${GOPRO_DIR}/train/sharp" \
+             "${GOPRO_DIR}/val/blur" "${GOPRO_DIR}/val/sharp" \
+             "${GOPRO_DIR}/test/blur" "${GOPRO_DIR}/test/sharp"
 
-  log " -> DIV2K val HR"
-  mkdir -p "$ROOT/superres/DIV2K/val"
-  wget -q --show-progress -O "$ROOT/superres/DIV2K_valid_HR.zip" \
-    "http://data.vision.ee.ethz.ch/cvl/DIV2K/DIV2K_valid_HR.zip"
-  unzip -q "$ROOT/superres/DIV2K_valid_HR.zip" -d "$ROOT/superres/DIV2K/val/"
-  rm "$ROOT/superres/DIV2K_valid_HR.zip"
+    if [ -z "$(ls -A "${GOPRO_DIR}/train/blur" 2>/dev/null)" ]; then
+        echo "  Downloading GoPro Large dataset via gdown..."
+        cd "$TMP_DIR"
 
-  # ── Flickr2K (additional SR training data, ~2650 images) ──────────────────
-  # Reference: Timofte et al., CVPR Workshop 2017.
-  log " -> Flickr2K"
-  mkdir -p "$ROOT/superres/Flickr2K"
-  wget -q --show-progress -O "$ROOT/superres/Flickr2K.zip" \
-    "http://cv.snu.ac.kr/research/EDSR/Flickr2K.tar" || \
-  warn "Flickr2K: place manually → $ROOT/superres/Flickr2K/"
+        pip install -q gdown 2>/dev/null || true
 
-  # ── Classic SR Benchmark Sets ─────────────────────────────────────────────
-  log " -> Set5 / Set14 / Urban100 / BSDS100"
-  wget -q --show-progress -O "$ROOT/superres/benchmark.zip" \
-    "https://cv.snu.ac.kr/research/EDSR/benchmark.tar" || {
-    warn "Benchmark sets: download from EDSR repo"
-    warn "  https://github.com/sanghyun-son/EDSR-PyTorch"
-    warn "  Place: Set5/ Set14/ Urban100/ BSDS100/ → $ROOT/superres/"
-  }
-  [ -f "$ROOT/superres/benchmark.zip" ] && {
-    tar -xf "$ROOT/superres/benchmark.zip" -C "$ROOT/superres/"
-    rm "$ROOT/superres/benchmark.zip"
-  }
+        if [ ! -f "GOPRO_Large.zip" ]; then
+            gdown "1H0PIXvJH4c40pk7ou6nAwoxuR4Qh_Sa2" -O GOPRO_Large.zip 2>/dev/null || true
+        fi
+
+        if [ -f "GOPRO_Large.zip" ]; then
+            echo "  Extracting GoPro (this may take a while)..."
+            unzip -qo GOPRO_Large.zip -d GOPRO_extract 2>/dev/null || true
+
+            if [ -d "GOPRO_extract/GOPRO_Large" ]; then
+                for split in train test; do
+                    if [ -d "GOPRO_extract/GOPRO_Large/${split}" ]; then
+                        for scene in GOPRO_extract/GOPRO_Large/${split}/*/; do
+                            if [ -d "${scene}blur" ]; then
+                                cp "${scene}blur/"*.png "${GOPRO_DIR}/${split}/blur/" 2>/dev/null || true
+                            fi
+                            if [ -d "${scene}sharp" ]; then
+                                cp "${scene}sharp/"*.png "${GOPRO_DIR}/${split}/sharp/" 2>/dev/null || true
+                            fi
+                        done
+                    fi
+                done
+
+                # Create val from last 10% of train
+                total=$(ls "${GOPRO_DIR}/train/blur/" 2>/dev/null | wc -l)
+                val_count=$((total / 10))
+                if [ "$val_count" -gt 0 ]; then
+                    ls "${GOPRO_DIR}/train/blur/" | sort | tail -n "$val_count" | while read f; do
+                        mv "${GOPRO_DIR}/train/blur/$f" "${GOPRO_DIR}/val/blur/" 2>/dev/null || true
+                        mv "${GOPRO_DIR}/train/sharp/$f" "${GOPRO_DIR}/val/sharp/" 2>/dev/null || true
+                    done
+                fi
+            fi
+        else
+            echo "  GoPro download failed. Please download manually:"
+            echo "  gdown 1H0PIXvJH4c40pk7ou6nAwoxuR4Qh_Sa2 -O GOPRO_Large.zip"
+        fi
+
+        echo "  GoPro train blur: $(ls "${GOPRO_DIR}/train/blur" 2>/dev/null | wc -l) images"
+        echo "  GoPro val blur: $(ls "${GOPRO_DIR}/val/blur" 2>/dev/null | wc -l) images"
+        echo "  GoPro test blur: $(ls "${GOPRO_DIR}/test/blur" 2>/dev/null | wc -l) images"
+    else
+        echo "  GoPro already exists, skipping."
+    fi
 }
 
-# =============================================================================
-# 4. LOW-LIGHT ENHANCEMENT DATASETS
-# =============================================================================
-download_lowlight() {
-  log "=== Low-Light Datasets ==="
+# ──────────────────────────────────────────────────
+# 4. DIV2K — Super-Resolution Training
+# ──────────────────────────────────────────────────
+download_div2k() {
+    echo ""
+    echo "[4/7] Downloading DIV2K for super-resolution..."
 
-  # ── LOL (Low-Light Dataset) ────────────────────────────────────────────────
-  # Reference: Wei et al., BMVC 2018. 485 train + 15 eval paired images.
-  log " -> LOL v1"
-  mkdir -p "$ROOT/lowlight/LOL/train"
-  mkdir -p "$ROOT/lowlight/LOL/eval15"
-  warn "LOL v1: Download from:"
-  warn "  https://daooshee.github.io/BMVC2018website/"
-  warn "  Or: https://drive.google.com/open?id=157bjO1_cFuSd0HWDUuAmcHRJDVyWpOxB"
-  warn "  Place: our485/ → $ROOT/lowlight/LOL/train/"
-  warn "  Place: eval15/ → $ROOT/lowlight/LOL/eval15/"
+    local DIV2K_DIR="${DATASETS_DIR}/superres/DIV2K"
+    mkdir -p "${DIV2K_DIR}/train" "${DIV2K_DIR}/val"
 
-  # ── LOL v2 (Real/Synthetic) ────────────────────────────────────────────────
-  # Reference: Yang et al., TPAMI 2021.
-  log " -> LOL v2 (Real + Synthetic)"
-  mkdir -p "$ROOT/lowlight/LOL_v2_real"
-  mkdir -p "$ROOT/lowlight/LOL_v2_synthetic"
-  warn "LOL v2: https://github.com/flyywh/CVPR-2020-Semi-Low-Light"
-  warn "  Place Real → $ROOT/lowlight/LOL_v2_real/"
-  warn "  Place Synthetic → $ROOT/lowlight/LOL_v2_synthetic/"
+    if [ -z "$(ls -A "${DIV2K_DIR}/train" 2>/dev/null)" ]; then
+        echo "  Downloading DIV2K training HR images..."
+        cd "$TMP_DIR"
 
-  # ── SID (See-In-the-Dark) ─────────────────────────────────────────────────
-  # Reference: Chen et al., CVPR 2018. Sony + Fuji raw short/long exposure pairs.
-  log " -> SID (manual, ~25 GB)"
-  mkdir -p "$ROOT/lowlight/SID/train"
-  mkdir -p "$ROOT/lowlight/SID/val"
-  warn "SID: Download from:"
-  warn "  https://cchen156.github.io/SID.html"
-  warn "  Sony subset (~25 GB) is sufficient for initial experiments"
-  warn "  Place Sony/short/ Sony/long/ → $ROOT/lowlight/SID/"
+        if [ ! -f "DIV2K_train_HR.zip" ]; then
+            wget -q --show-progress \
+                "http://data.vision.ee.ethz.ch/cvl/DIV2K/DIV2K_train_HR.zip" \
+                -O DIV2K_train_HR.zip 2>/dev/null || true
+        fi
 
-  # ── VE-LOL (additional) ────────────────────────────────────────────────────
-  log " -> VE-LOL (supplementary)"
-  warn "VE-LOL: https://flyywh.github.io/IJCV2021LowLight_VELOL/"
-  warn "  Place → $ROOT/lowlight/VE-LOL/"
+        if [ -f "DIV2K_train_HR.zip" ]; then
+            unzip -qo DIV2K_train_HR.zip -d DIV2K_extract 2>/dev/null || true
+            if [ -d "DIV2K_extract/DIV2K_train_HR" ]; then
+                cp DIV2K_extract/DIV2K_train_HR/*.png "${DIV2K_DIR}/train/" 2>/dev/null || true
+            fi
+        fi
+        echo "  DIV2K train: $(ls "${DIV2K_DIR}/train" 2>/dev/null | wc -l) images"
+    else
+        echo "  DIV2K train already exists, skipping."
+    fi
+
+    if [ -z "$(ls -A "${DIV2K_DIR}/val" 2>/dev/null)" ]; then
+        echo "  Downloading DIV2K validation HR images..."
+        cd "$TMP_DIR"
+
+        if [ ! -f "DIV2K_valid_HR.zip" ]; then
+            wget -q --show-progress \
+                "http://data.vision.ee.ethz.ch/cvl/DIV2K/DIV2K_valid_HR.zip" \
+                -O DIV2K_valid_HR.zip 2>/dev/null || true
+        fi
+
+        if [ -f "DIV2K_valid_HR.zip" ]; then
+            unzip -qo DIV2K_valid_HR.zip -d DIV2K_extract 2>/dev/null || true
+            if [ -d "DIV2K_extract/DIV2K_valid_HR" ]; then
+                cp DIV2K_extract/DIV2K_valid_HR/*.png "${DIV2K_DIR}/val/" 2>/dev/null || true
+            fi
+        fi
+        echo "  DIV2K val: $(ls "${DIV2K_DIR}/val" 2>/dev/null | wc -l) images"
+    else
+        echo "  DIV2K val already exists, skipping."
+    fi
 }
 
-# =============================================================================
-# DISPATCH
-# =============================================================================
-case "$TASKS" in
-  all)
-    download_denoising
-    download_deblur
-    download_superres
-    download_lowlight
-    ;;
-  *denoise*)  download_denoising ;&
-  *deblur*)   download_deblur ;;
-  *superres*) download_superres ;;
-  *lowlight*) download_lowlight ;;
-esac
+# ──────────────────────────────────────────────────
+# 5. SR Benchmark Sets: Set5, Set14, BSDS100, Urban100
+# ──────────────────────────────────────────────────
+download_sr_benchmarks() {
+    echo ""
+    echo "[5/7] Downloading SR benchmark test sets..."
 
-log "=== Dataset download complete. ==="
-log "Check $ROOT/ for any datasets requiring manual download (see WARN messages above)."
+    local SR_DIR="${DATASETS_DIR}/superres"
+
+    cd "$TMP_DIR"
+    if [ ! -d "SR_benchmarks" ]; then
+        echo "  Cloning SR benchmark repository..."
+        git clone --depth 1 https://github.com/jbhuang0604/SelfExSR.git SR_benchmarks 2>/dev/null || true
+    fi
+
+    # Set5
+    if [ -z "$(ls -A "${SR_DIR}/Set5/test" 2>/dev/null)" ]; then
+        mkdir -p "${SR_DIR}/Set5/test"
+        if [ -d "SR_benchmarks/data/Set5" ]; then
+            find SR_benchmarks/data/Set5 -type f \( -name "*.bmp" -o -name "*.png" \) \
+                -exec cp {} "${SR_DIR}/Set5/test/" \; 2>/dev/null || true
+        fi
+        echo "  Set5: $(ls "${SR_DIR}/Set5/test" 2>/dev/null | wc -l) images"
+    fi
+
+    # Set14
+    if [ -z "$(ls -A "${SR_DIR}/Set14/test" 2>/dev/null)" ]; then
+        mkdir -p "${SR_DIR}/Set14/test"
+        if [ -d "SR_benchmarks/data/Set14" ]; then
+            find SR_benchmarks/data/Set14 -type f \( -name "*.bmp" -o -name "*.png" \) \
+                -exec cp {} "${SR_DIR}/Set14/test/" \; 2>/dev/null || true
+        fi
+        echo "  Set14: $(ls "${SR_DIR}/Set14/test" 2>/dev/null | wc -l) images"
+    fi
+
+    # Urban100
+    if [ -z "$(ls -A "${SR_DIR}/Urban100/test" 2>/dev/null)" ]; then
+        mkdir -p "${SR_DIR}/Urban100/test"
+        if [ -d "SR_benchmarks/data/Urban100" ]; then
+            find SR_benchmarks/data/Urban100 -type f \( -name "*.bmp" -o -name "*.png" \) \
+                -exec cp {} "${SR_DIR}/Urban100/test/" \; 2>/dev/null || true
+        fi
+        echo "  Urban100: $(ls "${SR_DIR}/Urban100/test" 2>/dev/null | wc -l) images"
+    fi
+
+    # BSDS100
+    if [ -z "$(ls -A "${SR_DIR}/BSDS100/test" 2>/dev/null)" ]; then
+        mkdir -p "${SR_DIR}/BSDS100/test"
+        if [ -d "SR_benchmarks/data/BSD100" ]; then
+            find SR_benchmarks/data/BSD100 -type f \( -name "*.jpg" -o -name "*.png" \) \
+                -exec cp {} "${SR_DIR}/BSDS100/test/" \; 2>/dev/null || true
+        fi
+        echo "  BSDS100: $(ls "${SR_DIR}/BSDS100/test" 2>/dev/null | wc -l) images"
+    fi
+}
+
+# ──────────────────────────────────────────────────
+# 6. LOL — Low-light Enhancement
+# ──────────────────────────────────────────────────
+download_lol() {
+    echo ""
+    echo "[6/7] Downloading LOL for low-light enhancement..."
+
+    local LOL_DIR="${DATASETS_DIR}/lowlight/LOL"
+    mkdir -p "${LOL_DIR}/train/low" "${LOL_DIR}/train/high" \
+             "${LOL_DIR}/val/low" "${LOL_DIR}/val/high" \
+             "${LOL_DIR}/test/low" "${LOL_DIR}/test/high"
+
+    if [ -z "$(ls -A "${LOL_DIR}/train/low" 2>/dev/null)" ]; then
+        echo "  Downloading LOL dataset via gdown..."
+        cd "$TMP_DIR"
+
+        pip install -q gdown 2>/dev/null || true
+
+        if [ ! -f "LOLdataset.zip" ]; then
+            gdown "157bjO1_cFuSd0HWDUuAmcHRJDVyWpOxB" \
+                -O LOLdataset.zip 2>/dev/null || true
+        fi
+
+        if [ -f "LOLdataset.zip" ]; then
+            echo "  Extracting LOL..."
+            unzip -qo LOLdataset.zip -d LOL_extract 2>/dev/null || true
+
+            # Find the actual root
+            LOL_ROOT=""
+            for candidate in "LOL_extract" "LOL_extract/LOLdataset" "LOL_extract/LOL" "LOL_extract/our485"; do
+                if [ -d "${candidate}/our485" ]; then
+                    LOL_ROOT="$candidate"
+                    break
+                fi
+            done
+
+            if [ -n "$LOL_ROOT" ]; then
+                # Training data (our485)
+                if [ -d "${LOL_ROOT}/our485/low" ]; then
+                    cp "${LOL_ROOT}/our485/low/"* "${LOL_DIR}/train/low/" 2>/dev/null || true
+                    cp "${LOL_ROOT}/our485/high/"* "${LOL_DIR}/train/high/" 2>/dev/null || true
+                fi
+
+                # Test data (eval15)
+                if [ -d "${LOL_ROOT}/eval15/low" ]; then
+                    cp "${LOL_ROOT}/eval15/low/"* "${LOL_DIR}/test/low/" 2>/dev/null || true
+                    cp "${LOL_ROOT}/eval15/high/"* "${LOL_DIR}/test/high/" 2>/dev/null || true
+                fi
+
+                # Create val from last 15% of train
+                total=$(ls "${LOL_DIR}/train/low/" 2>/dev/null | wc -l)
+                val_count=$((total * 15 / 100))
+                if [ "$val_count" -gt 0 ]; then
+                    ls "${LOL_DIR}/train/low/" | sort | tail -n "$val_count" | while read f; do
+                        mv "${LOL_DIR}/train/low/$f" "${LOL_DIR}/val/low/" 2>/dev/null || true
+                        mv "${LOL_DIR}/train/high/$f" "${LOL_DIR}/val/high/" 2>/dev/null || true
+                    done
+                fi
+            fi
+        else
+            echo "  LOL download failed. Please download manually:"
+            echo "  gdown 157bjO1_cFuSd0HWDUuAmcHRJDVyWpOxB -O LOLdataset.zip"
+        fi
+
+        echo "  LOL train low: $(ls "${LOL_DIR}/train/low" 2>/dev/null | wc -l) images"
+        echo "  LOL val low: $(ls "${LOL_DIR}/val/low" 2>/dev/null | wc -l) images"
+        echo "  LOL test low: $(ls "${LOL_DIR}/test/low" 2>/dev/null | wc -l) images"
+    else
+        echo "  LOL already exists, skipping."
+    fi
+}
+
+# ──────────────────────────────────────────────────
+# 7. Summary
+# ──────────────────────────────────────────────────
+print_summary() {
+    echo ""
+    echo "==============================================="
+    echo " Dataset Download Summary"
+    echo "==============================================="
+    echo ""
+    for task_dir in "${DATASETS_DIR}"/*/; do
+        task=$(basename "$task_dir")
+        echo "[$task]"
+        for dataset_dir in "${task_dir}"*/; do
+            dataset=$(basename "$dataset_dir")
+            for split_dir in "${dataset_dir}"*/; do
+                split=$(basename "$split_dir")
+                if [ -d "$split_dir" ]; then
+                    count=$(find "$split_dir" -type f \( -name "*.png" -o -name "*.jpg" -o -name "*.bmp" -o -name "*.jpeg" \) | wc -l)
+                    echo "  ${dataset}/${split}: ${count} images"
+                fi
+            done
+        done
+        echo ""
+    done
+    echo "==============================================="
+    du -sh "${DATASETS_DIR}" 2>/dev/null || true
+    echo "==============================================="
+}
+
+# ──────────────────────────────────────────────────
+# Run all downloads
+# ──────────────────────────────────────────────────
+download_bsd
+download_sidd
+download_gopro
+download_div2k
+download_sr_benchmarks
+download_lol
+print_summary
+
+echo ""
+echo "Done! Check the summary above for any datasets that need manual download."

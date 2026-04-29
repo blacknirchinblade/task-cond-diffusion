@@ -1,0 +1,177 @@
+<svg viewBox="0 0 980 460" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Task-Conditioned U-Net architecture">
+  <defs>
+    <linearGradient id="ucEnc" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#5cd0ff"/>
+      <stop offset="100%" stop-color="#3a7bff"/>
+    </linearGradient>
+    <linearGradient id="ucDec" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#b890ff"/>
+      <stop offset="100%" stop-color="#7a4bff"/>
+    </linearGradient>
+    <linearGradient id="ucBot" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#3a7bff"/>
+      <stop offset="100%" stop-color="#7a4bff"/>
+    </linearGradient>
+    <linearGradient id="ucIn" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#54e29f"/>
+      <stop offset="100%" stop-color="#1f8c5e"/>
+    </linearGradient>
+    <linearGradient id="ucOut" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffcc66"/>
+      <stop offset="100%" stop-color="#ff8a4f"/>
+    </linearGradient>
+    <linearGradient id="ucCond" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ff7ab8"/>
+      <stop offset="100%" stop-color="#c45dff"/>
+    </linearGradient>
+    <filter id="ucGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="3"/>
+    </filter>
+    <marker id="ucArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#9ba8d3"/>
+    </marker>
+    <marker id="ucSkip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#58f3ff"/>
+    </marker>
+  </defs>
+
+  <rect width="980" height="460" fill="transparent"/>
+
+  <!-- Title -->
+  <text x="490" y="28" text-anchor="middle" font-family="Sora, sans-serif" font-weight="700" font-size="18" fill="#e9eeff">Task-Conditioned U-Net (epsilon prediction)</text>
+  <text x="490" y="48" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11" fill="#9ba8d3">x_t (noisy) + condition y --&gt; epsilon_theta(x_t, t, y, tau)</text>
+
+  <!-- Input -->
+  <g transform="translate(30,200)">
+    <rect width="76" height="76" rx="10" fill="url(#ucIn)" filter="url(#ucGlow)" opacity="0.65"/>
+    <rect width="76" height="76" rx="10" fill="url(#ucIn)"/>
+    <text x="38" y="34" text-anchor="middle" font-family="Sora,sans-serif" font-size="11" font-weight="600" fill="#04140c">x_t || y</text>
+    <text x="38" y="50" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="10" fill="#04140c">6ch · 256x256</text>
+  </g>
+
+  <!-- Encoder blocks -->
+  <g font-family="Sora,sans-serif" font-size="11" fill="#04081a">
+    <g transform="translate(140,180)">
+      <rect width="100" height="120" rx="10" fill="url(#ucEnc)"/>
+      <text x="50" y="22" text-anchor="middle" font-weight="600">Down 1</text>
+      <text x="50" y="42" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="10">128 ch</text>
+      <text x="50" y="60" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="10">256x256</text>
+      <text x="50" y="86" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="9" opacity="0.85">Res + AdaGN</text>
+    </g>
+    <g transform="translate(265,200)">
+      <rect width="92" height="100" rx="10" fill="url(#ucEnc)"/>
+      <text x="46" y="22" text-anchor="middle" font-weight="600">Down 2</text>
+      <text x="46" y="42" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="10">256 ch</text>
+      <text x="46" y="60" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="10">128x128</text>
+      <text x="46" y="86" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="9" opacity="0.85">Res + AdaGN</text>
+    </g>
+    <g transform="translate(380,220)">
+      <rect width="84" height="80" rx="10" fill="url(#ucEnc)"/>
+      <text x="42" y="22" text-anchor="middle" font-weight="600">Down 3</text>
+      <text x="42" y="42" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="10">512 ch</text>
+      <text x="42" y="60" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="10">64x64</text>
+    </g>
+  </g>
+
+  <!-- Bottleneck -->
+  <g transform="translate(488,232)">
+    <rect width="100" height="56" rx="10" fill="url(#ucBot)"/>
+    <text x="50" y="22" text-anchor="middle" font-family="Sora,sans-serif" font-size="11" font-weight="600" fill="#04081a">Bottleneck</text>
+    <text x="50" y="40" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="10" fill="#04081a">512 · 32x32 · Attn</text>
+  </g>
+
+  <!-- Decoder blocks -->
+  <g font-family="Sora,sans-serif" font-size="11" fill="#04081a">
+    <g transform="translate(612,220)">
+      <rect width="84" height="80" rx="10" fill="url(#ucDec)"/>
+      <text x="42" y="22" text-anchor="middle" font-weight="600">Up 3</text>
+      <text x="42" y="42" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="10">512 ch</text>
+      <text x="42" y="60" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="10">64x64</text>
+    </g>
+    <g transform="translate(720,200)">
+      <rect width="92" height="100" rx="10" fill="url(#ucDec)"/>
+      <text x="46" y="22" text-anchor="middle" font-weight="600">Up 2</text>
+      <text x="46" y="42" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="10">256 ch</text>
+      <text x="46" y="60" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="10">128x128</text>
+    </g>
+    <g transform="translate(836,180)">
+      <rect width="100" height="120" rx="10" fill="url(#ucDec)"/>
+      <text x="50" y="22" text-anchor="middle" font-weight="600">Up 1</text>
+      <text x="50" y="42" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="10">128 ch</text>
+      <text x="50" y="60" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="10">256x256</text>
+    </g>
+  </g>
+
+  <!-- Output epsilon -->
+  <g transform="translate(870,330)">
+    <rect width="86" height="60" rx="10" fill="url(#ucOut)"/>
+    <text x="43" y="26" text-anchor="middle" font-family="Sora,sans-serif" font-size="11" font-weight="700" fill="#1a0f00">ε̂_θ</text>
+    <text x="43" y="44" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="10" fill="#1a0f00">3ch · 256x256</text>
+  </g>
+
+  <!-- Skip arcs (encoder -> decoder) -->
+  <g fill="none" stroke="#58f3ff" stroke-width="1.4" stroke-dasharray="4 4" opacity="0.85" marker-end="url(#ucSkip)">
+    <path d="M 240 178 C 350 110, 700 110, 836 178"/>
+    <path d="M 357 198 C 460 142, 660 142, 720 198"/>
+    <path d="M 464 218 C 530 178, 590 178, 612 218"/>
+  </g>
+
+  <!-- Forward arrows -->
+  <g fill="none" stroke="#9ba8d3" stroke-width="1.6" marker-end="url(#ucArrow)">
+    <line x1="106" y1="238" x2="138" y2="240"/>
+    <line x1="240" y1="240" x2="263" y2="250"/>
+    <line x1="357" y1="250" x2="378" y2="260"/>
+    <line x1="464" y1="260" x2="486" y2="260"/>
+    <line x1="588" y1="260" x2="610" y2="260"/>
+    <line x1="696" y1="260" x2="718" y2="250"/>
+    <line x1="812" y1="250" x2="834" y2="240"/>
+    <line x1="900" y1="300" x2="900" y2="328"/>
+  </g>
+
+  <!-- Conditioning rail (timestep + task) -->
+  <g transform="translate(40,72)">
+    <rect width="900" height="68" rx="14" fill="rgba(255,122,184,0.08)" stroke="rgba(255,122,184,0.4)"/>
+    <text x="14" y="22" font-family="Sora,sans-serif" font-size="11" font-weight="700" fill="#ffd0e8">Conditioning rail</text>
+
+    <g transform="translate(110,12)">
+      <rect width="150" height="44" rx="8" fill="url(#ucCond)"/>
+      <text x="75" y="22" text-anchor="middle" font-family="Sora,sans-serif" font-size="11" font-weight="600" fill="#220018">Timestep t</text>
+      <text x="75" y="36" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="10" fill="#220018">sinusoidal -&gt; MLP</text>
+    </g>
+
+    <g transform="translate(280,12)">
+      <rect width="180" height="44" rx="8" fill="url(#ucCond)"/>
+      <text x="90" y="22" text-anchor="middle" font-family="Sora,sans-serif" font-size="11" font-weight="600" fill="#220018">Task token tau in {0..3}</text>
+      <text x="90" y="36" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="10" fill="#220018">embed 128 -&gt; MLP</text>
+    </g>
+
+    <g transform="translate(480,12)">
+      <rect width="180" height="44" rx="8" fill="url(#ucCond)"/>
+      <text x="90" y="22" text-anchor="middle" font-family="Sora,sans-serif" font-size="11" font-weight="600" fill="#220018">Sum -&gt; FiLM (s,b)</text>
+      <text x="90" y="36" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="10" fill="#220018">AdaGN(scale, shift)</text>
+    </g>
+
+    <g fill="none" stroke="#ff7ab8" stroke-width="1.2" stroke-dasharray="3 4" opacity="0.7">
+      <path d="M 660 56 C 700 90, 720 130, 720 178"/>
+      <path d="M 660 56 C 600 110, 510 150, 510 230"/>
+      <path d="M 660 56 C 460 110, 280 160, 240 230"/>
+      <path d="M 660 56 C 760 110, 850 160, 870 230"/>
+    </g>
+
+    <text x="690" y="44" font-family="IBM Plex Mono,monospace" font-size="10" fill="#ffd0e8">applied at every block</text>
+  </g>
+
+  <!-- Legend -->
+  <g transform="translate(30,420)" font-family="IBM Plex Mono,monospace" font-size="10" fill="#9ba8d3">
+    <rect width="10" height="10" rx="2" fill="url(#ucEnc)"/>
+    <text x="18" y="9">encoder</text>
+    <rect x="92" width="10" height="10" rx="2" fill="url(#ucDec)"/>
+    <text x="110" y="9">decoder</text>
+    <rect x="184" width="10" height="10" rx="2" fill="url(#ucBot)"/>
+    <text x="202" y="9">bottleneck</text>
+    <rect x="290" width="10" height="10" rx="2" fill="url(#ucCond)"/>
+    <text x="308" y="9">conditioning</text>
+    <line x1="416" y1="5" x2="448" y2="5" stroke="#58f3ff" stroke-dasharray="4 4"/>
+    <text x="456" y="9">skip connection</text>
+  </g>
+</svg>

@@ -1,0 +1,22 @@
+\textbf{Diffusion models for restoration.} Denoising Diffusion Probabilistic
+Models (DDPMs) \cite{ho2020ddpm} and DDIM \cite{song2021ddim} formed the basis
+for many subsequent restoration works. Palette \cite{saharia2022palette} cast
+image-to-image translation as conditional diffusion via channel
+concatenation, achieving competitive results across colourisation,
+inpainting, and JPEG restoration.
+
+\textbf{Task conditioning.} FiLM \cite{perez2018film} introduced
+feature-wise affine modulation as a general-purpose conditioning mechanism.
+Adaptive Group Normalisation (AdaGN) extended it to spatially-aware
+modulation. We use exactly this construction to inject task tokens.
+
+\textbf{Multi-task restoration.} AirNet, MPRNet, and others train multi-task
+restoration networks but typically rely on per-task heads or task-specific
+auxiliary losses. We instead use a single shared backbone with a discrete
+task switch, which keeps inference identical across tasks.
+
+\textbf{Frequency- and perceptual-domain losses.} Focal Frequency Loss
+\cite{jiang2021focal} re-weights hard frequency bands in the FFT domain, and
+the perceptual losses of \cite{johnson2016perceptual} use VGG features to
+penalise differences in semantic content. We combine both with the standard
+Charbonnier pixel loss for robustness.

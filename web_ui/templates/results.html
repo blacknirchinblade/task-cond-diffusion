@@ -1,0 +1,592 @@
+{% extends "base.html" %}
+
+{% block title %}Results - TaskCondDiff{% endblock %}
+
+{% block content %}
+<div class="container">
+    <h1 class="text-center mb-3">
+        <i class="fas fa-poll text-accent"></i> Experiment Results
+    </h1>
+    <p class="text-center text-muted mb-4">
+        View and compare results from different experiments and checkpoints.
+    </p>
+
+    <!-- Experiment Selection -->
+    <div class="card mb-4">
+        <div class="card-header">
+            <i class="fas fa-filter"></i>
+            <h2>Select Experiments</h2>
+        </div>
+        <div class="card-body">
+            <div class="grid grid-3">
+                <div class="form-group">
+                    <label class="form-label">
+                        <i class="fas fa-folder"></i> Experiment 1
+                    </label>
+                    <select id="exp1Select" class="form-control" onchange="loadResults()">
+                        <option value="">Select experiment...</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">
+                        <i class="fas fa-folder"></i> Experiment 2 (Optional)
+                    </label>
+                    <select id="exp2Select" class="form-control" onchange="loadResults()">
+                        <option value="">None (Single View)</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">
+                        <i class="fas fa-tasks"></i> Task Filter
+                    </label>
+                    <select id="taskFilter" class="form-control" onchange="loadResults()">
+                        <option value="all">All Tasks</option>
+                        <option value="denoise">Denoising</option>
+                        <option value="deblur">Deblurring</option>
+                        <option value="superres">Super-Resolution</option>
+                        <option value="lowlight">Low-Light</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Metrics Comparison -->
+    <div class="card mb-4" id="metricsCard">
+        <div class="card-header">
+            <i class="fas fa-table"></i>
+            <h2>Metrics Comparison</h2>
+        </div>
+        <div class="card-body">
+            <div class="table-container">
+                <table class="results-table" id="metricsTable">
+                    <thead>
+                        <tr>
+                            <th>Task</th>
+                            <th>Metric</th>
+                            <th id="exp1Header">Experiment 1</th>
+                            <th id="exp2Header" class="hidden">Experiment 2</th>
+                            <th id="diffHeader" class="hidden">Difference</th>
+                        </tr>
+                    </thead>
+                    <tbody id="metricsBody">
+                        <tr>
+                            <td colspan="5" class="text-center text-muted">
+                                Select an experiment to view metrics
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Visual Comparisons -->
+    <div class="card mb-4" id="visualCard">
+        <div class="card-header">
+            <i class="fas fa-images"></i>
+            <h2>Visual Comparisons</h2>
+            <div class="header-controls">
+                <button class="btn btn-sm btn-secondary" onclick="prevSample()">
+                    <i class="fas fa-chevron-left"></i>
+                </button>
+                <span id="sampleIndex" class="mx-2">1 / 10</span>
+                <button class="btn btn-sm btn-secondary" onclick="nextSample()">
+                    <i class="fas fa-chevron-right"></i>
+                </button>
+            </div>
+        </div>
+        <div class="card-body">
+            <div id="comparisonGrid" class="comparison-grid">
+                <div class="comparison-item">
+                    <div class="comparison-label">Input (Degraded)</div>
+                    <div class="comparison-image" id="inputImage">
+                        <div class="image-placeholder">
+                            <i class="fas fa-image"></i>
+                        </div>
+                    </div>
+                </div>
+                <div class="comparison-item">
+                    <div class="comparison-label">Ground Truth</div>
+                    <div class="comparison-image" id="gtImage">
+                        <div class="image-placeholder">
+                            <i class="fas fa-image"></i>
+                        </div>
+                    </div>
+                </div>
+                <div class="comparison-item" id="exp1ImageContainer">
+                    <div class="comparison-label" id="exp1ImageLabel">Experiment 1</div>
+                    <div class="comparison-image" id="exp1Image">
+                        <div class="image-placeholder">
+                            <i class="fas fa-image"></i>
+                        </div>
+                    </div>
+                    <div class="comparison-metrics" id="exp1Metrics"></div>
+                </div>
+                <div class="comparison-item hidden" id="exp2ImageContainer">
+                    <div class="comparison-label" id="exp2ImageLabel">Experiment 2</div>
+                    <div class="comparison-image" id="exp2Image">
+                        <div class="image-placeholder">
+                            <i class="fas fa-image"></i>
+                        </div>
+                    </div>
+                    <div class="comparison-metrics" id="exp2Metrics"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Training Curves -->
+    <div class="card mb-4">
+        <div class="card-header">
+            <i class="fas fa-chart-line"></i>
+            <h2>Training History</h2>
+        </div>
+        <div class="card-body">
+            <div class="grid grid-2">
+                <div class="chart-container">
+                    <h3 class="chart-title">Loss Over Epochs</h3>
+                    <canvas id="lossHistoryChart"></canvas>
+                </div>
+                <div class="chart-container">
+                    <h3 class="chart-title">PSNR Over Epochs</h3>
+                    <canvas id="psnrHistoryChart"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Export Section -->
+    <div class="card">
+        <div class="card-header">
+            <i class="fas fa-download"></i>
+            <h2>Export Results</h2>
+        </div>
+        <div class="card-body">
+            <div class="export-buttons">
+                <button class="btn btn-primary" onclick="exportCSV()">
+                    <i class="fas fa-file-csv"></i> Export Metrics CSV
+                </button>
+                <button class="btn btn-secondary" onclick="exportImages()">
+                    <i class="fas fa-file-archive"></i> Download All Images
+                </button>
+                <button class="btn btn-secondary" onclick="exportReport()">
+                    <i class="fas fa-file-pdf"></i> Generate Report
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+const exp1Select = document.getElementById('exp1Select');
+const exp2Select = document.getElementById('exp2Select');
+const taskFilter = document.getElementById('taskFilter');
+
+let lossChart = null;
+let psnrChart = null;
+let currentSampleIndex = 0;
+let totalSamples = 0;
+let currentResults = null;
+
+// Chart options
+const chartOptions = {
+    responsive: true,
+    maintainAspectRatio: false,
+    scales: {
+        x: {
+            grid: { color: 'rgba(255,255,255,0.1)' },
+            ticks: { color: '#8892b0' }
+        },
+        y: {
+            grid: { color: 'rgba(255,255,255,0.1)' },
+            ticks: { color: '#8892b0' }
+        }
+    },
+    plugins: {
+        legend: { labels: { color: '#ccd6f6' } }
+    }
+};
+
+// Initialize
+document.addEventListener('DOMContentLoaded', () => {
+    initCharts();
+    loadExperiments();
+});
+
+function initCharts() {
+    const lossCtx = document.getElementById('lossHistoryChart').getContext('2d');
+    lossChart = new Chart(lossCtx, {
+        type: 'line',
+        data: { labels: [], datasets: [] },
+        options: chartOptions
+    });
+
+    const psnrCtx = document.getElementById('psnrHistoryChart').getContext('2d');
+    psnrChart = new Chart(psnrCtx, {
+        type: 'line',
+        data: { labels: [], datasets: [] },
+        options: chartOptions
+    });
+}
+
+async function loadExperiments() {
+    try {
+        const response = await fetch('/api/results/experiments');
+        const data = await response.json();
+
+        const defaultOpt = '<option value="">Select experiment...</option>';
+        const noneOpt = '<option value="">None (Single View)</option>';
+
+        exp1Select.innerHTML = defaultOpt;
+        exp2Select.innerHTML = noneOpt;
+
+        data.experiments.forEach(exp => {
+            const opt1 = document.createElement('option');
+            opt1.value = exp.path;
+            opt1.textContent = `${exp.name} (${exp.date})`;
+            exp1Select.appendChild(opt1);
+
+            const opt2 = opt1.cloneNode(true);
+            exp2Select.appendChild(opt2);
+        });
+    } catch (e) {
+        console.error('Failed to load experiments:', e);
+    }
+}
+
+async function loadResults() {
+    const exp1 = exp1Select.value;
+    const exp2 = exp2Select.value;
+    const task = taskFilter.value;
+
+    if (!exp1) return;
+
+    try {
+        const params = new URLSearchParams({ exp1, task });
+        if (exp2) params.append('exp2', exp2);
+
+        const response = await fetch(`/api/results/compare?${params}`);
+        currentResults = await response.json();
+
+        updateMetricsTable(currentResults);
+        updateCharts(currentResults);
+        updateVisualComparison(currentResults);
+
+        // Show/hide exp2 columns
+        const showExp2 = !!exp2;
+        document.getElementById('exp2Header').classList.toggle('hidden', !showExp2);
+        document.getElementById('diffHeader').classList.toggle('hidden', !showExp2);
+        document.getElementById('exp2ImageContainer').classList.toggle('hidden', !showExp2);
+
+        // Update labels
+        document.getElementById('exp1Header').textContent = currentResults.exp1_name || 'Experiment 1';
+        document.getElementById('exp1ImageLabel').textContent = currentResults.exp1_name || 'Experiment 1';
+
+        if (showExp2) {
+            document.getElementById('exp2Header').textContent = currentResults.exp2_name || 'Experiment 2';
+            document.getElementById('exp2ImageLabel').textContent = currentResults.exp2_name || 'Experiment 2';
+        }
+
+    } catch (e) {
+        console.error('Failed to load results:', e);
+    }
+}
+
+function updateMetricsTable(data) {
+    const tbody = document.getElementById('metricsBody');
+    const hasExp2 = data.exp2_metrics != null;
+
+    if (!data.exp1_metrics) {
+        tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted">No metrics available</td></tr>';
+        return;
+    }
+
+    let html = '';
+    const tasks = Object.keys(data.exp1_metrics);
+
+    tasks.forEach(task => {
+        const metrics = data.exp1_metrics[task];
+        const metrics2 = hasExp2 ? data.exp2_metrics[task] : null;
+
+        Object.entries(metrics).forEach(([metric, value]) => {
+            const value2 = metrics2 ? metrics2[metric] : null;
+            const diff = value2 !== null ? (value2 - value) : null;
+
+            const diffClass = diff !== null ? (diff > 0 ? 'text-success' : diff < 0 ? 'text-danger' : '') : '';
+            const diffSign = diff !== null ? (diff > 0 ? '+' : '') : '';
+
+            html += `
+                <tr>
+                    <td><span class="task-badge task-${task}">${task}</span></td>
+                    <td>${metric.toUpperCase()}</td>
+                    <td>${value.toFixed(4)}</td>
+                    ${hasExp2 ? `<td>${value2?.toFixed(4) || '-'}</td>` : ''}
+                    ${hasExp2 ? `<td class="${diffClass}">${diff !== null ? diffSign + diff.toFixed(4) : '-'}</td>` : ''}
+                </tr>
+            `;
+        });
+    });
+
+    tbody.innerHTML = html;
+}
+
+function updateCharts(data) {
+    // Update loss chart
+    lossChart.data.labels = data.exp1_history?.epochs || [];
+    lossChart.data.datasets = [
+        {
+            label: data.exp1_name || 'Experiment 1',
+            data: data.exp1_history?.loss || [],
+            borderColor: '#e0a458',
+            tension: 0.3
+        }
+    ];
+
+    if (data.exp2_history) {
+        lossChart.data.datasets.push({
+            label: data.exp2_name || 'Experiment 2',
+            data: data.exp2_history.loss || [],
+            borderColor: '#64ffda',
+            tension: 0.3
+        });
+    }
+    lossChart.update();
+
+    // Update PSNR chart
+    psnrChart.data.labels = data.exp1_history?.epochs || [];
+    psnrChart.data.datasets = [
+        {
+            label: data.exp1_name || 'Experiment 1',
+            data: data.exp1_history?.psnr || [],
+            borderColor: '#e0a458',
+            tension: 0.3
+        }
+    ];
+
+    if (data.exp2_history) {
+        psnrChart.data.datasets.push({
+            label: data.exp2_name || 'Experiment 2',
+            data: data.exp2_history.psnr || [],
+            borderColor: '#64ffda',
+            tension: 0.3
+        });
+    }
+    psnrChart.update();
+}
+
+function updateVisualComparison(data) {
+    totalSamples = data.samples?.length || 0;
+    currentSampleIndex = 0;
+
+    if (totalSamples > 0) {
+        showSample(0);
+    }
+
+    document.getElementById('sampleIndex').textContent = `${currentSampleIndex + 1} / ${totalSamples || 1}`;
+}
+
+function showSample(index) {
+    if (!currentResults?.samples || index < 0 || index >= currentResults.samples.length) return;
+
+    const sample = currentResults.samples[index];
+
+    setImage('inputImage', sample.input_url);
+    setImage('gtImage', sample.gt_url);
+    setImage('exp1Image', sample.exp1_output_url);
+
+    document.getElementById('exp1Metrics').innerHTML = formatSampleMetrics(sample.exp1_metrics);
+
+    if (sample.exp2_output_url) {
+        setImage('exp2Image', sample.exp2_output_url);
+        document.getElementById('exp2Metrics').innerHTML = formatSampleMetrics(sample.exp2_metrics);
+    }
+
+    document.getElementById('sampleIndex').textContent = `${index + 1} / ${totalSamples}`;
+}
+
+function setImage(containerId, url) {
+    const container = document.getElementById(containerId);
+    if (url) {
+        container.innerHTML = `<img src="${url}" alt="Sample">`;
+    } else {
+        container.innerHTML = '<div class="image-placeholder"><i class="fas fa-image"></i></div>';
+    }
+}
+
+function formatSampleMetrics(metrics) {
+    if (!metrics) return '';
+    return Object.entries(metrics)
+        .map(([k, v]) => `<span class="metric-badge">${k}: ${v.toFixed(2)}</span>`)
+        .join(' ');
+}
+
+function prevSample() {
+    if (currentSampleIndex > 0) {
+        currentSampleIndex--;
+        showSample(currentSampleIndex);
+    }
+}
+
+function nextSample() {
+    if (currentSampleIndex < totalSamples - 1) {
+        currentSampleIndex++;
+        showSample(currentSampleIndex);
+    }
+}
+
+function exportCSV() {
+    if (!currentResults) return;
+    // Implementation would create and download CSV
+    alert('CSV export - would download metrics as CSV file');
+}
+
+function exportImages() {
+    if (!currentResults) return;
+    alert('Image export - would create ZIP of all comparison images');
+}
+
+function exportReport() {
+    if (!currentResults) return;
+    alert('Report generation - would create PDF report with metrics and visualizations');
+}
+</script>
+
+<style>
+.grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 1.5rem;
+}
+
+.table-container {
+    overflow-x: auto;
+}
+
+.results-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.results-table th,
+.results-table td {
+    padding: 0.75rem 1rem;
+    text-align: left;
+    border-bottom: 1px solid var(--surface-light);
+}
+
+.results-table th {
+    background: var(--surface-dark);
+    color: var(--text-secondary);
+    font-weight: 600;
+    text-transform: uppercase;
+    font-size: 0.75rem;
+    letter-spacing: 0.5px;
+}
+
+.results-table tbody tr:hover {
+    background: var(--surface-light);
+}
+
+.task-badge {
+    display: inline-block;
+    padding: 0.25rem 0.5rem;
+    border-radius: var(--radius-sm);
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+}
+
+.task-denoise { background: rgba(224, 164, 88, 0.2); color: #e0a458; }
+.task-deblur { background: rgba(100, 255, 218, 0.2); color: #64ffda; }
+.task-superres { background: rgba(130, 160, 255, 0.2); color: #82a0ff; }
+.task-lowlight { background: rgba(255, 200, 100, 0.2); color: #ffc864; }
+
+.comparison-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    gap: 1.5rem;
+}
+
+.comparison-item {
+    text-align: center;
+}
+
+.comparison-label {
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-bottom: 0.5rem;
+    font-size: 0.875rem;
+}
+
+.comparison-image {
+    background: var(--surface-dark);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    aspect-ratio: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.comparison-image img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+.comparison-metrics {
+    margin-top: 0.5rem;
+    display: flex;
+    gap: 0.5rem;
+    justify-content: center;
+    flex-wrap: wrap;
+}
+
+.metric-badge {
+    background: var(--surface-light);
+    padding: 0.25rem 0.5rem;
+    border-radius: var(--radius-sm);
+    font-size: 0.75rem;
+    font-family: 'JetBrains Mono', monospace;
+}
+
+.chart-container {
+    height: 300px;
+    padding: 1rem;
+}
+
+.chart-title {
+    text-align: center;
+    color: var(--text-secondary);
+    font-size: 0.875rem;
+    margin-bottom: 1rem;
+}
+
+.header-controls {
+    display: flex;
+    align-items: center;
+    margin-left: auto;
+    gap: 0.5rem;
+}
+
+.export-buttons {
+    display: flex;
+    gap: 1rem;
+    flex-wrap: wrap;
+}
+
+.text-success { color: #64ffda; }
+.text-danger { color: #ff6b6b; }
+.mx-2 { margin: 0 0.5rem; }
+
+@media (max-width: 768px) {
+    .grid-3 {
+        grid-template-columns: 1fr;
+    }
+}
+</style>
+{% endblock %}

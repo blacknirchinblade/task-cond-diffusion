@@ -1,37 +1,35 @@
-# =============================================================================
-# configs/base/model.yaml
-# Base UNet diffusion model configuration.
-# All values are referenced from Palette (Saharia et al., SIGGRAPH 2022)
-# and DDPM (Ho et al., NeurIPS 2020) unless noted.
-# =============================================================================
-
 model:
-  # ── Architecture ────────────────────────────────────────────────────────────
-  name: "TaskCondUNet"                  # Registry key → models/unet/unet.py
-  image_size: 256                       # Spatial resolution (H = W)
-  in_channels: 6                        # Concatenated [degraded, noisy_target]
-  out_channels: 3                       # Predicted noise (RGB)
-  base_channels: 128                    # UNet base channel width
-  channel_multipliers: [1, 2, 4, 8]    # Channel widths per resolution level
-  num_res_blocks: 2                     # ResBlocks per resolution level
-  attention_resolutions: [16, 8]        # Apply self-attention at these resolutions
-  dropout: 0.1
-  use_checkpoint: false                 # Gradient checkpointing (saves VRAM)
-  use_scale_shift_norm: true            # AdaGN scale+shift (DDPM++ style)
+  name: "conditional_unet"
+  in_channels: 6          # 3 (noisy) + 3 (condition)
+  out_channels: 3         # predicted noise
+  base_channels: 128
+  channel_multipliers: [1, 2, 4, 8]
+  num_res_blocks: 2
+  attention_resolutions: [16, 8]
+  dropout: 0.1            # dropout for regularization (reduces overfitting)
+  num_heads: 4
+  use_scale_shift_norm: true
+  time_embed_dim: 512
+  norm_num_groups: 32      # GroupNorm num_groups throughout UNet
 
-  # ── Time Embedding ──────────────────────────────────────────────────────────
-  time_embed_dim: 512                   # Sinusoidal + MLP time embedding dim
+  # Performance optimizations
+  use_flash_attention: true   # Use flash attention (PyTorch 2.0+) - 20-30% faster attention
+  gradient_checkpointing: false   # Disabled: trades 20% speed for 40% VRAM (we have enough VRAM)
 
-  # ── Task Conditioning ───────────────────────────────────────────────────────
-  conditioning:
-    mode: "task_embed"                  # Options: task_embed | text_prompt | both
-    num_tasks: 4                        # 0=denoise 1=deblur 2=superres 3=lowlight
-    task_embed_dim: 128                 # Per Palette / task conditioning design
-    text_encoder: "openai/clip-vit-base-patch32"  # Used when mode=text_prompt
-    text_embed_dim: 512                 # CLIP output dim
-    inject_method: "add"               # How to inject into blocks: add | concat
+  task_conditioning:
+    enabled: false
+    num_tasks: 4
+    task_embed_dim: 128
+    task_names: ["denoise", "deblur", "superres", "lowlight"]
 
-  # ── EMA ─────────────────────────────────────────────────────────────────────
-  ema:
-    enabled: true
-    decay: 0.9999                       # Palette default
+  prompt_conditioning:
+    enabled: false
+    num_prompt_tokens: 8
+    prompt_embed_dim: 256
+    init_scale: 0.02       # std for prompt token initialization
+
+  confidence_head:
+    enabled: false
+    hidden_dim: 256
+    threshold: 0.95
+    min_steps: 25

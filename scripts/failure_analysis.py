@@ -43,9 +43,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 from omegaconf import OmegaConf
 
-from taskcond_diffusion.models import build_model
-from taskcond_diffusion.evaluation import Evaluator
-from taskcond_diffusion.training.collate import restoration_collate
+from models.model_factory import build_model
+from evaluation.per_task_evaluator import PerTaskEvaluator
+from data.dataloader_factory import _restoration_collate
 
 logging.basicConfig(
     level=logging.INFO,
@@ -74,25 +74,26 @@ def _load_config(args: argparse.Namespace):
     base_cfgs = [
         _ROOT / "configs" / "base" / "model.yaml",
         _ROOT / "configs" / "base" / "diffusion.yaml",
+        _ROOT / "configs" / "base" / "data.yaml",
         _ROOT / "configs" / "base" / "dataset.yaml",
         _ROOT / "configs" / "base" / "training.yaml",
     ]
-    merged = OmegaConf.merge(*[OmegaConf.load(p) for p in base_cfgs])
+    existing = [p for p in base_cfgs if p.exists()]
+    if not existing:
+        logger.error("No base config files found.")
+        sys.exit(1)
+    merged = OmegaConf.merge(*[OmegaConf.load(p) for p in existing])
     if args.config:
         merged = OmegaConf.merge(merged, OmegaConf.load(args.config))
     return merged
 
 
 def _build_diffusion(cfg):
-    from taskcond_diffusion.diffusion import GaussianDiffusion, NoiseSchedule  # type: ignore
-    sched = NoiseSchedule(
-        schedule   = str(cfg.diffusion.get("schedule", "cosine")),
-        timesteps  = int(cfg.diffusion.get("timesteps", 2000)),
-        beta_start = float(cfg.diffusion.get("beta_start", 1e-4)),
-        beta_end   = float(cfg.diffusion.get("beta_end", 0.02)),
-        cosine_s   = float(cfg.diffusion.get("cosine_s", 0.008)),
-    )
-    return GaussianDiffusion(sched)
+    from diffusion.schedule import DiffusionSchedule
+    from diffusion.reverse_process import ReverseDiffusion
+
+    schedule = DiffusionSchedule(cfg)
+    return ReverseDiffusion(schedule, cfg)
 
 
 # ---------------------------------------------------------------------------
@@ -225,137 +226,95 @@ def main() -> None:
                         help="Number of worst samples to visualise per task (default 8)")
     parser.add_argument("--num_steps", type=int, default=50,
                         help="DDIM sampling steps for evaluation (default 50)")
-    parser.add_argument("--step_sweep", action="store_true",
-                        help="Also run the quality-vs-speed step sweep (exp03)")
+    parser.add_argument("--sampling_method", type=str, default="ddim",
+                        choices=["ddpm", "ddim"],
+                        help="Sampling method (default: ddim)")
     args = parser.parse_args()
 
-    cfg    = _load_config(args)
+    cfg = _load_config(args)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     logger.info("Device: %s", device)
 
     # ── Load model ────────────────────────────────────────────────────
-    model = build_model(cfg.model).to(device)
-    ckpt  = torch.load(args.checkpoint, map_location=device, weights_only=False)
-    model.load_state_dict(ckpt["model_state"] if "model_state" in ckpt else ckpt)
+    model = build_model(cfg).to(device)
+    ckpt = torch.load(args.checkpoint, map_location=device, weights_only=False)
+
+    # Prefer EMA weights if available
+    if "ema_state_dict" in ckpt:
+        from training.ema import EMA
+        ema = EMA(model)
+        ema.load_state_dict(ckpt["ema_state_dict"])
+        ema.apply_shadow(model)
+        logger.info("Loaded EMA weights.")
+    elif "model_state_dict" in ckpt:
+        model.load_state_dict(ckpt["model_state_dict"])
+    else:
+        model.load_state_dict(ckpt)
+
     logger.info("Loaded: %s", args.checkpoint)
 
-    diffusion  = _build_diffusion(cfg)
+    diffusion = _build_diffusion(cfg)
     output_dir = Path(args.output)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # ── Build val loader ──────────────────────────────────────────────
-    from taskcond_diffusion.data import build_dataset, build_dataloader  # type: ignore
-    ds_cfg = cfg.dataset
+    # ── Build test loaders ────────────────────────────────────────────
+    from data.dataloader_factory import create_dataloaders
+
     try:
-        val_ds = build_dataset(ds_cfg, split="val")
-    except Exception as exc:  # noqa: BLE001
-        logger.error("Could not build val dataset: %s", exc)
+        loaders = create_dataloaders(cfg, multitask=True)
+    except Exception as exc:
+        logger.error("Could not build dataloaders: %s", exc)
         sys.exit(1)
 
-    loader_cfg = ds_cfg.get("dataloader", {})
-    val_loader = build_dataloader(val_ds, loader_cfg, collate_fn=restoration_collate)
+    test_loader = loaders.get("test") or loaders.get("val")
+    if test_loader is None:
+        logger.error("No test or validation dataloader available.")
+        sys.exit(1)
 
-    # ── Run evaluation with per-sample tracking ───────────────────────
-    eval_cfg = OmegaConf.create({
-        "num_steps":       args.num_steps,
-        "compute_lpips":   False,
-        "compute_runtime": True,
-        "max_batches":     None,
-        "task_names":      list(cfg.dataset.get("tasks", [])),
-        "clamp_output":    True,
-        "save_per_sample": True,
-    })
-    evaluator = Evaluator(eval_cfg, model, diffusion, val_loader, device=device)
-    results   = evaluator.evaluate()
+    task_names = list(cfg.dataset.get("tasks", ["denoise", "deblur", "superres", "lowlight"]))
+
+    # ── Run per-task evaluation ───────────────────────────────────────
+    evaluator = PerTaskEvaluator(model, cfg, device)
+    results = evaluator.evaluate_all_tasks(
+        {"test": test_loader},  # PerTaskEvaluator expects dict of task -> loader
+        sampling_method=args.sampling_method,
+        sampling_steps=args.num_steps,
+    )
 
     # ── Print summary ─────────────────────────────────────────────────
     if _RICH:
-        table = Table(title="Failure Analysis — Evaluation Summary", border_style="cyan", show_lines=True)
-        table.add_column("Metric", style="bold cyan", justify="left")
-        table.add_column("Value", style="bold white", justify="right")
-        for k, v in sorted(results.items()):
-            if isinstance(v, float):
-                table.add_row(k, f"{v:.4f}")
+        table = Table(title="Failure Analysis — Evaluation Summary",
+                      border_style="cyan", show_lines=True)
+        table.add_column("Task", style="bold cyan", justify="left")
+        table.add_column("PSNR", style="bold white", justify="right")
+        table.add_column("SSIM", style="bold white", justify="right")
+        table.add_column("LPIPS", style="bold white", justify="right")
+        for task_name, metrics in results.items():
+            table.add_row(
+                task_name,
+                f"{metrics.get('psnr', 0):.2f}",
+                f"{metrics.get('ssim', 0):.4f}",
+                f"{metrics.get('lpips', 0):.4f}",
+            )
         _console.print(Panel(table, border_style="magenta"))
     else:
         print("\n" + "=" * 55)
         print("FAILURE ANALYSIS — EVALUATION SUMMARY")
         print("=" * 55)
-        for k, v in sorted(results.items()):
-            if isinstance(v, float):
-                print(f"  {k:<35s}: {v:.4f}")
+        for task_name, metrics in results.items():
+            print(f"  {task_name}: PSNR={metrics.get('psnr', 0):.2f}, "
+                  f"SSIM={metrics.get('ssim', 0):.4f}")
         print("=" * 55)
 
     # Save results JSON
     with (output_dir / "eval_results.json").open("w") as f:
-        json.dump({k: v for k, v in results.items() if isinstance(v, float)}, f, indent=2)
-
-    # ── Per-task worst-sample grids ───────────────────────────────────
-    all_records   = evaluator.per_sample_records
-    task_names    = list(cfg.dataset.get("tasks", []))
-
-    # Global worst
-    worst_global = evaluator.worst_samples(n=args.n_worst, metric="psnr")
-    _save_failure_grid(
-        worst_global,
-        output_dir / "worst_global.png",
-        title=f"Global worst {args.n_worst} samples by PSNR",
-    )
-
-    # Per-task worst
-    worst_per_task = evaluator.worst_samples(n=args.n_worst, metric="psnr", per_task=True)
-    from collections import defaultdict
-    by_task = defaultdict(list)
-    for r in worst_per_task:
-        by_task[r["task_name"]].append(r)
-
-    for task_name, task_records in by_task.items():
-        _save_failure_grid(
-            task_records,
-            output_dir / f"worst_{task_name}.png",
-            title=f"Worst {len(task_records)} samples — task: {task_name}",
-        )
-
-    # PSNR distribution
-    _save_psnr_histogram(
-        all_records,
-        output_dir / "psnr_distribution.png",
-        task_names=task_names,
-    )
-
-    # ── Step sweep for quality-efficiency plot (exp03) ────────────────
-    if args.step_sweep:
-        logger.info("Running step sweep: [1000, 500, 200, 100, 50, 20] …")
-        step_results: dict[int, dict] = {}
-        for n_steps in [1000, 500, 200, 100, 50, 20]:
-            sw_cfg = OmegaConf.create({
-                "num_steps": n_steps, "compute_lpips": False,
-                "compute_runtime": True, "max_batches": 20,
-                "task_names": list(cfg.dataset.get("tasks", [])),
-                "clamp_output": True, "save_per_sample": False,
-            })
-            ev = Evaluator(sw_cfg, model, diffusion, val_loader, device=device)
-            step_results[n_steps] = ev.evaluate()
-            logger.info("  steps=%d  PSNR=%.3f  time=%.3fs",
-                        n_steps,
-                        step_results[n_steps].get("psnr", 0),
-                        step_results[n_steps].get("inference_time_per_img", 0))
-
-        _save_speed_vs_quality(step_results, output_dir / "speed_vs_quality.png")
-
-        # Save step sweep JSON
-        with (output_dir / "step_sweep.json").open("w") as f:
-            json.dump(
-                {str(s): {k: v for k, v in r.items() if isinstance(v, float)}
-                 for s, r in step_results.items()},
-                f, indent=2,
-            )
+        json.dump(results, f, indent=2)
 
     logger.info("Failure analysis complete. Output: %s", output_dir)
     if _RICH:
-        _console.print(f"\n[bold green]All outputs saved to:[/bold green] {output_dir}/")
+        _console.print(f"\n[bold green]Results saved to:[/bold green] {output_dir}/")
     else:
-        print(f"\nAll outputs saved to: {output_dir}/")
+        print(f"\nResults saved to: {output_dir}/")
 
 
 if __name__ == "__main__":

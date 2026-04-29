@@ -1,0 +1,58 @@
+\subsection{Task-Conditioned U-Net}
+The backbone is a 6-channel U-Net (input is $x_t \Vert y$, the channel
+concatenation of the noisy image and the degraded condition, following
+Palette \cite{saharia2022palette}). The encoder has three downsampling
+stages with channel widths $(128, 256, 512)$ and two residual blocks per
+stage; a self-attention bottleneck operates at $32 \times 32$; the decoder
+mirrors the encoder with skip connections.
+
+The conditioning rail produces, for each block, an affine pair $(s, b)$ from
+the timestep and task token:
+\begin{align}
+    e_t   &= \mathrm{MLP}_t(\mathrm{sinusoidal}(t)), \\
+    e_\tau &= \mathrm{MLP}_\tau(\mathrm{Embed}(\tau)),\quad \tau \in \{0,1,2,3\}, \\
+    (s, b) &= \mathrm{MLP}_{\text{adaGN}}(e_t + e_\tau).
+\end{align}
+Each residual block applies AdaGN as
+\begin{equation}
+    h' = s \odot \mathrm{GN}(h) + b,
+\end{equation}
+which is the FiLM \cite{perez2018film} construction lifted to GroupNorm. The
+embedding dimension is $128$ and the number of tasks is $4$. Tasks share the
+backbone fully --- there are no per-task layers.
+
+\subsection{Combined loss}
+We train with a four-term loss applied on the predicted clean image
+$\hat{x}_0$ (recovered from $\epsilon_\theta$):
+\begin{align}
+\label{eq:total_loss}
+\mathcal{L}_{\text{total}} =\ &\mathcal{L}_{\text{simple}} \nonumber\\
+    + \ &\lambda_p\,\mathcal{L}_{\text{Charb}}(\hat{x}_0, x_0) \nonumber\\
+    + \ &\lambda_f\,\mathcal{L}_{\text{FFL}}(\hat{x}_0, x_0) \nonumber\\
+    + \ &\lambda_v\,\mathcal{L}_{\text{VGG}}(\hat{x}_0, x_0).
+\end{align}
+With $\lambda_p = 1.0$, $\lambda_f = 0.1$, $\lambda_v = 0.05$.
+$\mathcal{L}_{\text{Charb}}$ is the Charbonnier pseudo-Huber pixel loss
+$\sqrt{(x - y)^2 + \epsilon^2}$. $\mathcal{L}_{\text{FFL}}$ is the Focal
+Frequency Loss \cite{jiang2021focal} that emphasises hard frequency bands in
+the FFT magnitude spectrum. $\mathcal{L}_{\text{VGG}}$ is the L1 distance
+between activations at \texttt{relu2\_2}, \texttt{relu3\_3}, and
+\texttt{relu4\_3} of a frozen VGG16 \cite{johnson2016perceptual}.
+
+\subsection{Inference}
+At inference time we choose between (i) full DDPM with $T = 2000$ as a
+reference; (ii) DDIM with a per-task step policy
+$K \in \{80, 120, 160, 100\}$ for denoise/deblur/SR/lowlight; or
+(iii) confidence-adaptive early stopping. The latter trains an additional
+small head $c_\phi(x_t)$ predicting whether the current sample is
+``good enough'', and stops when $c_\phi(x_t) \ge \tau_c$ (default $0.95$)
+after a warmup. All three samplers are exposed in the web UI.
+
+\subsection{Training recipe}
+We train for up to 1000 epochs with AdamW (lr $1\!\times\!10^{-4}$, betas
+$(0.9, 0.999)$, no weight decay), a cosine warmup schedule (10 warmup
+epochs, $\mathrm{lr}_{\min} = 1\!\times\!10^{-6}$), batch size 12 with
+gradient accumulation $2$ (effective 24), gradient clipping at $\Vert g
+\Vert \le 1.0$, mixed precision (\texttt{fp16} with grad scaling), and EMA
+weights with decay $0.9999$. Checkpoint selection and early stopping both
+monitor \texttt{val\_psnr} (mode $=$ max, patience $=4$, min-delta $=0.01$\,dB).

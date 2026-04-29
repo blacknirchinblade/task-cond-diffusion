@@ -1,93 +1,74 @@
-# =============================================================================
-# .gitignore — TaskCondDiff
-# =============================================================================
+# Datasets (too large for git)
+datasets/
+data/datasets/
 
-# ── Python ────────────────────────────────────────────────────────────────────
+# Model checkpoints
+results/checkpoints/*.pt
+results/checkpoints/*.pth
+results/checkpoints/*.ckpt
+
+# Logs
+results/logs/
+*.log
+wandb/
+
+# Python
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
 *.egg-info/
-.installed.cfg
-*.egg
-MANIFEST
-*.pyc
-*.pyo
+dist/
+build/
+.eggs/
 
-# ── Virtual Environments ──────────────────────────────────────────────────────
-env/
-venv/
-ENV/
-.venv/
+# Environment
 .env
+*.env
 
-# ── Jupyter Notebooks ─────────────────────────────────────────────────────────
-.ipynb_checkpoints
-*/.ipynb_checkpoints/*
-*.ipynb_checkpoints
-
-# ── Datasets (large binary files — version separately) ────────────────────────
-datasets/denoise/BSD68/
-datasets/denoise/SIDD/
-datasets/denoise/DND/
-datasets/deblur/GoPro/
-datasets/superres/DIV2K/
-datasets/superres/Set5/
-datasets/superres/Set14/
-datasets/superres/Urban100/
-datasets/superres/BSDS100/
-datasets/lowlight/LOL/
-datasets/lowlight/SID/
-
-# ── Model Checkpoints ─────────────────────────────────────────────────────────
-results/checkpoints/*.pt
-results/checkpoints/*.pth
-results/checkpoints/*.ckpt
-*.pt
-*.pth
-*.ckpt
-
-# ── Logs & Outputs ────────────────────────────────────────────────────────────
-results/logs/
-wandb/
-runs/
-*.log
-*.out
-
-# ── Generated Figures / Tables (keep notebooks, not outputs) ──────────────────
-results/figures/*.png
-results/figures/*.jpg
-results/figures/*.pdf
-results/tables/*.csv
-results/tables/*.xlsx
-
-# ── OS & IDE ──────────────────────────────────────────────────────────────────
-.DS_Store
-Thumbs.db
-.idea/
+# IDE
 .vscode/
+.idea/
 *.swp
 *.swo
 *~
 
-# ── Hydra / OmegaConf runtime outputs ─────────────────────────────────────────
-outputs/
-multirun/
-.hydra/
+# Jupyter
+.ipynb_checkpoints/
 
-# ── Reference Papers (PDFs — user manages these) ──────────────────────────────
-# Uncomment to also exclude PDFs from git tracking
-# Reference\ Papers/**/*.pdf
+# OS
+.DS_Store
+Thumbs.db
+
+# Reference Papers (large PDFs)
+Reference Papers/
+
+# Temporary
+tmp/
+temp/
+.tmp_downloads/
+
+# Heavy results artifacts (keep results folder structure but ignore weights)
+results/**/checkpoints/
+results/**/samples/
+results/**/wandb/
+results/**/logs/
+results/**/tensorboard/
+results/**/*.pt
+results/**/*.pth
+results/**/*.ckpt
+results/**/*.tfevents*
+results/web_logs/
+
+# Web UI uploads (user-generated, not source)
+web_ui/uploads/
+
+# Generated decks / PDFs
+report/*.pptx
+report/*.pdf
+report/*.aux
+report/*.log
+report/*.bbl
+report/*.blg
+report/*.out
+report/*.toc

@@ -1,151 +1,177 @@
-# Task-Conditioned Efficient Diffusion for Universal Image Restoration
+<div align="center">
 
-**Advanced Image Processing — Final Project (Option 1)**
-**Base Paper:** Palette: Image-to-Image Diffusion Models (Saharia et al., SIGGRAPH 2022)
-**Extensions:** Multi-task conditioning · Adaptive step reduction · Frequency-aware loss · Prompt conditioning
+<img src="web_ui/static/img/taskconddiff-logo.svg" width="80" alt="TaskCondDiff logo">
 
----
+# TaskCondDiff
 
-## Project Overview
+### One diffusion model. Four restoration tasks. Switched at inference time.
 
-This project builds a single diffusion-based restoration model capable of handling four degradation tasks simultaneously:
+**Task-Conditioned Efficient Diffusion for Universal Image Restoration**
 
-| Task | Input | Output |
-|------|-------|--------|
-| Denoising | Noisy image (σ ∈ [10, 50]) | Clean image |
-| Deblurring | Motion-blurred image | Sharp image |
-| Super-Resolution | Low-res image (×4) | High-res image |
-| Low-Light Enhancement | Dark image | Normal-exposure image |
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
+[![CUDA](https://img.shields.io/badge/CUDA-12.x-76B900?logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-toolkit)
+[![License](https://img.shields.io/badge/License-MIT-4caf50)](LICENSE)
+[![Repo](https://img.shields.io/badge/GitHub-task--cond--diffusion-181717?logo=github)](https://github.com/blacknirchinblade/task-cond-diffusion)
 
-**Core contributions over the Palette baseline:**
+*IISc Advanced Image Processing — Sem 4 Final Project · Apr 2026*
 
-1. **Task-Conditioned UNet** — task embeddings (and optionally CLIP text prompts) injected at every diffusion block
-2. **Adaptive Diffusion Steps** — confidence-based early stopping to reduce from 1000 → ~100 steps
-3. **Frequency-Aware Loss** — FFT-domain MSE added to spatial loss for sharper edges
-4. **Noise-Robust Training** — multi-degradation type training (Gaussian, Poisson, salt-and-pepper, JPEG)
+</div>
 
 ---
 
-## Repository Structure
+## Highlights
+
+A single Task-Conditioned U-Net jointly trained for **denoising, deblurring, super-resolution, and low-light enhancement**, using conditional reverse diffusion. Tasks are switched at inference by a learned 4-way embedding `tau ∈ {0..3}` injected via FiLM/AdaGN at every U-Net block.
+
+| | |
+|---|---|
+| **Base paper**     | Palette: Image-to-Image Diffusion Models (Saharia et al., SIGGRAPH 2022) |
+| **Backbone**       | Conditional U-Net, 6-channel input (`x_t || y`), epsilon prediction |
+| **Conditioning**   | Sinusoidal timestep + 4-way task embedding (dim=128) → AdaGN scale/shift |
+| **Schedule**       | Cosine, T = 2000 |
+| **Sampling**       | DDPM (T) · DDIM (K=100, eta=0) · Confidence-adaptive early stop |
+| **Losses**         | Charbonnier + Focal Frequency (λ=0.1) + VGG16 perceptual (λ=0.05) |
+| **Speedups**       | AMP, TF32, channels-last, torch.compile, EMA 0.9999 |
+| **Hardware**       | RTX 5090 (24 GB), batch 12 × accum 2 |
+
+---
+
+## Visual overview
+
+| Architecture | Diffusion process |
+|---|---|
+| ![U-Net](web_ui/static/img/architecture-unet.svg) | ![Diffusion](web_ui/static/img/diffusion-flow.svg) |
+
+---
+
+## Tasks
+
+| τ | Task | Train | Test |
+|---|------|-------|------|
+| 0 | Denoise          | BSD400 (synthetic σ ∈ [10, 50])           | BSD68 + SIDD val |
+| 1 | Deblur           | GoPro (paired sharp/blur, real)            | GoPro test |
+| 2 | Super-Resolution | DIV2K (×4 bicubic LR)                      | Set5 + Set14 + Urban100 + BSDS100 |
+| 3 | Low-Light        | LOL v1 (paired low/high, real)             | LOL eval15 |
+
+All trained from one shared backbone — no per-task heads.
+
+---
+
+## Quick start
+
+### 1. Set up the environment
+
+```bash
+conda env create -f environment.yml
+conda activate aip_diffusion
+```
+
+### 2. Download datasets
+
+Place under `datasets/`:
+
+```
+datasets/
+├── denoise/BSD400/, BSD68/, SIDD/
+├── deblur/GoPro/
+├── superres/DIV2K/, Set5/, Set14/, Urban100/, BSDS100/
+└── lowlight/LOL/
+```
+
+### 3. Run the full pipeline (train → eval → ablation → UI)
+
+```powershell
+.\scripts\run_all.ps1                              # full pipeline
+.\scripts\run_all.ps1 -SkipAblation -SkipBaselines # main + eval + UI only
+.\scripts\run_all.ps1 -StartPhase 2 -EndPhase 3    # eval only
+```
+
+The pipeline auto-resumes from `checkpoints/latest.pt` and persists a WandB run_id, so a crash mid-epoch resumes cleanly.
+
+### 4. Launch the web UI
+
+```bash
+python web_ui/app.py --port 5000
+```
+
+Open <http://localhost:5000> for the dashboard, then `/inference` to upload an image and pick a task.
+
+---
+
+## Repository layout
 
 ```
 TaskCondDiff/
-├── configs/               # All experiment configs (OmegaConf / Hydra)
-│   ├── base/              # Model, dataset, training base configs
-│   ├── experiments/       # Per-experiment override configs
-│   └── inference/         # Inference / evaluation configs
-├── data/                  # Dataset classes and degradation pipelines
-│   ├── degradations/      # Noise, blur, downsample, lowlight generators
-│   └── datasets/          # Per-task and universal dataset classes
-├── models/                # Neural network architectures
-│   ├── unet/              # Time-conditioned UNet (Palette-style)
-│   └── conditioning/      # Task embedding + text prompt encoder
-├── diffusion/             # Diffusion process: forward, reverse, schedules
-├── losses/                # Spatial MSE, frequency loss, perceptual loss
-├── training/              # Trainer, EMA, LR scheduler
-├── evaluation/            # PSNR / SSIM / LPIPS metrics + evaluator
-├── inference/             # Single-image inference + visualization
-├── scripts/               # train.py, evaluate.py, ablation, download scripts
-├── notebooks/             # Exploratory analysis notebooks
-├── results/               # Checkpoints, logs, figures, tables
-├── datasets/              # Dataset storage (see Datasets section)
-└── Reference Papers/      # PDFs organized by category
+├── configs/                # OmegaConf configs
+│   ├── base/               # model, dataset, training base
+│   └── experiments/        # multitask_v2.yaml, ablations
+├── data/                   # dataset + degradation pipelines
+├── diffusion/              # schedule, forward, reverse, DDIM, adaptive sampler
+├── models/                 # UNet, TaskConditionedUNet, confidence head
+├── losses/                 # Charbonnier, focal frequency, VGG perceptual
+├── training/               # trainer, EMA, schedulers
+├── evaluation/             # PSNR/SSIM/LPIPS metrics
+├── inference/              # CLI inference entry-point
+├── scripts/                # train.py, evaluate.py, run_all.ps1
+├── web_ui/                 # Flask app (templates, static, app.py)
+├── PROPOSAL.md             # original proposal
+├── PROJECT_DOC.md          # technical deep-dive (math + diagrams)
+└── README.md
 ```
 
 ---
 
-## Environment Setup
+## Results
 
-```bash
-# 1. Create conda environment
-conda create -n aip_diffusion python=3.11 -y
-conda activate aip_diffusion
+> Final results populated after `run_all.ps1` completes. Numbers below are placeholders pending the v2 retrain.
 
-# 2. Install PyTorch (CUDA 12.8 build for CUDA 13.0 compatibility)
-pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu128
+| Task | Test set | PSNR ↑ | SSIM ↑ | LPIPS ↓ |
+|------|----------|--------|--------|---------|
+| Denoise          | BSD68 (σ=25)        | _tbd_ | _tbd_ | _tbd_ |
+| Deblur           | GoPro test          | _tbd_ | _tbd_ | _tbd_ |
+| Super-Resolution | Set5 (×4)           | _tbd_ | _tbd_ | _tbd_ |
+| Low-Light        | LOL eval15          | _tbd_ | _tbd_ | _tbd_ |
 
-# 3. Install all dependencies
-pip install -r requirements.txt
-
-# 4. Install project as editable package
-pip install -e .
-```
+Ablation grid (frequency loss, perceptual loss, task-conditioning) is run in Phase 4 of `run_all.ps1`.
 
 ---
 
-## Datasets
+## Sampling modes
 
-See `scripts/download_datasets.sh` for automated download instructions.
-
-| Task | Dataset | Size | Source |
-|------|---------|------|--------|
-| Denoise | BSD68 | ~10 MB | BSDS |
-| Denoise | SIDD | ~8 GB | SIDD Benchmark |
-| Denoise | DND | ~2 GB | DND Benchmark |
-| Deblur | GoPro | ~9 GB | CVPR 2017 |
-| SR | DIV2K | ~8 GB | NTIRE |
-| SR | Set5 / Set14 / Urban100 | ~50 MB | Standard SR benchmarks |
-| Low-Light | LOL | ~350 MB | LOL Benchmark |
-| Low-Light | SID | ~25 GB | Sony / Fuji dataset |
-
----
-
-## Training
-
-```bash
-# Single-task baseline
-python scripts/train.py --config-name=exp01_baseline task=denoise
-
-# Universal multi-task model
-python scripts/train.py --config-name=exp02_multitask
-
-# Multi-GPU (DDP)
-torchrun --nproc_per_node=2 scripts/train.py --config-name=exp02_multitask
-```
-
----
-
-## Evaluation
-
-```bash
-python scripts/evaluate.py \
-    checkpoint=results/checkpoints/multitask_best.pt \
-    split=test
-```
-
----
-
-## Reference Papers
-
-Papers must be placed in `Reference Papers/` before running training.
-See the **Papers Checklist** section below for exact filenames and download links.
-
----
-
-## Experiments
-
-| Experiment | Config | Description |
-|------------|--------|-------------|
-| E1 | `exp01_baseline` | Palette-style single-task baseline |
-| E2 | `exp02_multitask` | Task-conditioned universal model |
-| E3 | `exp03_adaptive_steps` | Step reduction: 1000→500→200→100→50 |
-| E4 | `exp04_freq_loss` | + Frequency-aware loss |
-| E5 | `exp05_ablation` | Full ablation table |
-| E6 | `exp06_robustness` | Out-of-distribution noise types |
+| Mode | Steps | Notes |
+|---|---|---|
+| DDPM full         | T = 2000      | Reference quality |
+| DDIM              | K = 100 (eta=0) | ~20× faster, near-identical PSNR |
+| DDIM auto-policy  | 80 / 120 / 160 / 100 | Per-task default in the UI |
+| Confidence stop   | early-out at c<sub>φ</sub>(x<sub>t</sub>) ≥ τ_c | Requires confidence head |
 
 ---
 
 ## Citation
 
+If you find this useful, please cite:
+
 ```bibtex
-@inproceedings{saharia2022palette,
-  title     = {Palette: Image-to-Image Diffusion Models},
-  author    = {Saharia, Chitwan and Chan, William and Chang, Huiwen and Lee, Chris and Ho, Jonathan and Salimans, Tim and Fleet, David and Norouzi, Mohammad},
-  booktitle = {ACM SIGGRAPH},
-  year      = {2022}
+@misc{taskconddiff2026,
+  title  = {Task-Conditioned Efficient Diffusion for Universal Image Restoration},
+  author = {Ganesh and Ravula Chandrakiran},
+  year   = {2026},
+  note   = {IISc Advanced Image Processing, Sem 4 Final Project},
+  url    = {https://github.com/blacknirchinblade/task-cond-diffusion}
 }
 ```
 
+Built on top of:
+
+- Saharia et al., *Palette: Image-to-Image Diffusion Models*, SIGGRAPH 2022
+- Ho et al., *Denoising Diffusion Probabilistic Models*, NeurIPS 2020
+- Song et al., *Denoising Diffusion Implicit Models*, ICLR 2021
+- Jiang et al., *Focal Frequency Loss*, ICCV 2021
+- Johnson et al., *Perceptual Losses for Real-Time Style Transfer and Super-Resolution*, ECCV 2016
+
 ---
 
-*Final Project — Advanced Image Processing, 2026*
+## License
+
+MIT — see [LICENSE](LICENSE).

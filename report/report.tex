@@ -1,0 +1,104 @@
+% =============================================================================
+% TaskCondDiff — IEEE-style Final Report
+% Build: pdflatex report.tex && bibtex report && pdflatex report.tex (x2)
+% Numbers in the Results section are populated from results/*/metrics.json.
+% =============================================================================
+\documentclass[conference]{IEEEtran}
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{subcaption}
+
+\hypersetup{colorlinks=true, linkcolor=blue, citecolor=blue, urlcolor=blue}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+\title{Task-Conditioned Efficient Diffusion for\\Universal Image Restoration}
+
+\author{
+    \IEEEauthorblockN{Ganesh, Ravula Chandrakiran}
+    \IEEEauthorblockA{
+        Indian Institute of Science (IISc) \\
+        Advanced Image Processing --- Final Project \\
+        \texttt{\{ganesh, chandrakiran\}@iisc.ac.in}
+    }
+}
+\maketitle
+
+% ----------------------------------------------------------------------------
+\begin{abstract}
+We present \textit{TaskCondDiff}, a single conditional diffusion model that
+performs four image restoration tasks --- Gaussian denoising, motion
+deblurring, $\times 4$ super-resolution, and low-light enhancement --- using a
+shared backbone whose behaviour is switched at inference time by a discrete
+task token $\tau \in \{0, 1, 2, 3\}$. Building on the Palette
+image-to-image diffusion framework, we add (i) a 4-way task embedding
+injected via FiLM/AdaGN at every U-Net block, (ii) a combined Charbonnier +
+Focal Frequency + VGG16 perceptual loss, and (iii) DDIM sampling with a
+per-task step policy and an optional confidence head for adaptive early
+stopping. We train the model on BSD400, GoPro, DIV2K, and LOL for the four
+tasks respectively, and evaluate on standard benchmarks (BSD68, GoPro test,
+Set5/Set14/Urban100/BSDS100, LOL eval15). Results, ablations, and a live web
+demo accompany the paper.
+\end{abstract}
+
+\begin{IEEEkeywords}
+diffusion models, image restoration, task conditioning, denoising,
+deblurring, super-resolution, low-light enhancement.
+\end{IEEEkeywords}
+
+% ----------------------------------------------------------------------------
+\section{Introduction}
+\label{sec:intro}
+\input{sections/01_introduction}
+
+% ----------------------------------------------------------------------------
+\section{Related Work}
+\label{sec:related}
+\input{sections/02_related_work}
+
+% ----------------------------------------------------------------------------
+\section{Background: Diffusion Models}
+\label{sec:background}
+\input{sections/03_background}
+
+% ----------------------------------------------------------------------------
+\section{Method}
+\label{sec:method}
+\input{sections/04_method}
+
+% ----------------------------------------------------------------------------
+\section{Experiments}
+\label{sec:experiments}
+\input{sections/05_experiments}
+
+% ----------------------------------------------------------------------------
+\section{Results and Ablations}
+\label{sec:results}
+\input{sections/06_results}
+
+% ----------------------------------------------------------------------------
+\section{Discussion}
+\label{sec:discussion}
+\input{sections/07_discussion}
+
+% ----------------------------------------------------------------------------
+\section{Conclusion}
+\label{sec:conclusion}
+\input{sections/08_conclusion}
+
+% ----------------------------------------------------------------------------
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

@@ -29,6 +29,7 @@ References
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import logging
 import os
@@ -50,6 +51,16 @@ logger = logging.getLogger("ablation")
 try:
     from rich.console import Console
     from rich.panel import Panel
+    from rich.progress import (
+        BarColumn,
+        MofNCompleteColumn,
+        Progress,
+        SpinnerColumn,
+        TaskProgressColumn,
+        TextColumn,
+        TimeElapsedColumn,
+        TimeRemainingColumn,
+    )
     from rich.table import Table
     _console = Console(highlight=False, force_terminal=True)
     _RICH = True
@@ -71,12 +82,65 @@ _ALL_EXPERIMENTS = [
 ]
 
 
+def _make_progress(disable: bool = False) -> Progress:
+    """Create ablation progress bars."""
+    return Progress(
+        SpinnerColumn(style="cyan"),
+        TextColumn("{task.description}"),
+        BarColumn(bar_width=None),
+        TaskProgressColumn(style="bold white"),
+        MofNCompleteColumn(),
+        TextColumn("{task.fields[status]}"),
+        TimeElapsedColumn(),
+        TimeRemainingColumn(),
+        console=_console,
+        transient=False,
+        disable=disable,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
 def _results_path(exp_name: str, output_root: Path) -> Path:
-    return output_root / exp_name / "eval_results.json"
+    return output_root / exp_name / "tables" / "evaluation_results.csv"
+
+
+def _read_result_metrics(exp_name: str, output_root: Path) -> dict | None:
+    """Read per-experiment metrics from CSV (preferred) or legacy JSON files."""
+    csv_path = _results_path(exp_name, output_root)
+    if csv_path.exists():
+        rows = []
+        with csv_path.open(newline="") as f:
+            rows = list(csv.DictReader(f))
+        if not rows:
+            return None
+        total = 0
+        acc = {"psnr": 0.0, "ssim": 0.0, "lpips": 0.0, "mae": 0.0}
+        for r in rows:
+            n = int(float(r.get("num_samples") or 0))
+            total += n
+            for k in acc:
+                v = r.get(k)
+                if v not in (None, ""):
+                    acc[k] += float(v) * n
+        if total <= 0:
+            return None
+        return {k: acc[k] / total for k in acc}
+
+    # Legacy fallback paths
+    legacy_eval_json = output_root / exp_name / "eval_results.json"
+    if legacy_eval_json.exists():
+        with legacy_eval_json.open() as f:
+            return json.load(f)
+
+    metrics_json = output_root / exp_name / "metrics.json"
+    if metrics_json.exists():
+        with metrics_json.open() as f:
+            return json.load(f)
+
+    return None
 
 
 def _run_training(
@@ -96,7 +160,9 @@ def _run_training(
         overrides.append(f"training.max_steps={max_steps}")
 
     cmd = [sys.executable, str(_ROOT / "scripts" / "train.py"),
-           "--config", str(exp_cfg_path)] + overrides
+           "--config", str(exp_cfg_path)]
+    for ov in overrides:
+        cmd += ["--override", ov]
 
     logger.info("Training %s …", exp_name)
     logger.info("Command: %s", " ".join(cmd))
@@ -113,16 +179,26 @@ def _run_evaluation(
     output_root: Path,
 ) -> dict | None:
     """Launch evaluation as a subprocess; returns results dict or None."""
-    checkpoint = output_root / exp_name / "checkpoints" / "latest.pt"
+    exp_dir = output_root / exp_name
+    checkpoint = exp_dir / "checkpoints" / "best.pt"
+    if not checkpoint.exists():
+        checkpoint = exp_dir / "checkpoints" / "latest.pt"
     if not checkpoint.exists():
         logger.warning("Checkpoint not found: %s — skipping evaluation", checkpoint)
         return None
 
-    results_path = _results_path(exp_name, output_root)
+    exp_cfg_path = _ROOT / "configs" / "experiments" / f"{exp_name}.yaml"
+    if not exp_cfg_path.exists():
+        logger.warning("Experiment config not found: %s — skipping evaluation", exp_cfg_path)
+        return None
+
     cmd = [
         sys.executable, str(_ROOT / "scripts" / "evaluate.py"),
+        "--config", str(exp_cfg_path),
         "--checkpoint", str(checkpoint),
-        "--output", str(results_path),
+        "--output_dir", str(exp_dir),
+        "--sampling_method", "ddim",
+        "--sampling_steps", "100",
     ]
 
     logger.info("Evaluating %s …", exp_name)
@@ -131,10 +207,7 @@ def _run_evaluation(
         logger.error("Evaluation failed for %s (exit %d)", exp_name, ret.returncode)
         return None
 
-    if results_path.exists():
-        with results_path.open() as f:
-            return json.load(f)
-    return None
+    return _read_result_metrics(exp_name, output_root)
 
 
 def _print_summary(all_results: dict[str, dict]) -> None:
@@ -212,27 +285,64 @@ def main() -> None:
     all_results: dict[str, dict] = {}
 
     if args.summary_only:
-        for exp in experiments:
-            rp = _results_path(exp, output_root)
-            if rp.exists():
-                with rp.open() as f:
-                    all_results[exp] = json.load(f)
+        if _RICH:
+            with _make_progress() as progress:
+                summary_task = progress.add_task(
+                    "[bold cyan]Loading ablation summaries",
+                    total=len(experiments),
+                    status="initializing",
+                )
+                for exp in experiments:
+                    progress.update(summary_task, status=exp)
+                    metrics = _read_result_metrics(exp, output_root)
+                    if metrics is not None:
+                        all_results[exp] = metrics
+                    progress.advance(summary_task)
+        else:
+            for exp in experiments:
+                metrics = _read_result_metrics(exp, output_root)
+                if metrics is not None:
+                    all_results[exp] = metrics
         _print_summary(all_results)
         return
 
-    for exp in experiments:
-        logger.info("=" * 50)
-        logger.info("Experiment: %s", exp)
-        logger.info("=" * 50)
+    if _RICH:
+        with _make_progress() as progress:
+            run_task = progress.add_task(
+                "[bold cyan]Running ablation experiments",
+                total=len(experiments),
+                status="starting",
+            )
+            for exp in experiments:
+                progress.update(run_task, status=exp)
+                logger.info("=" * 50)
+                logger.info("Experiment: %s", exp)
+                logger.info("=" * 50)
 
-        if not args.eval_only:
-            ok = _run_training(exp, output_root, args.max_steps)
-            if not ok:
-                continue
+                if not args.eval_only:
+                    ok = _run_training(exp, output_root, args.max_steps)
+                    if not ok:
+                        progress.advance(run_task)
+                        continue
 
-        results = _run_evaluation(exp, output_root)
-        if results is not None:
-            all_results[exp] = results
+                results = _run_evaluation(exp, output_root)
+                if results is not None:
+                    all_results[exp] = results
+                progress.advance(run_task)
+    else:
+        for exp in experiments:
+            logger.info("=" * 50)
+            logger.info("Experiment: %s", exp)
+            logger.info("=" * 50)
+
+            if not args.eval_only:
+                ok = _run_training(exp, output_root, args.max_steps)
+                if not ok:
+                    continue
+
+            results = _run_evaluation(exp, output_root)
+            if results is not None:
+                all_results[exp] = results
 
     _print_summary(all_results)
 

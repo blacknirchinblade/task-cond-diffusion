@@ -1,64 +1,44 @@
-# =============================================================================
-# Task-Conditioned Efficient Diffusion for Universal Image Restoration
-# Environment: aip_diffusion (Python 3.11, CUDA 13.0, RTX 5090)
-# Install: pip install -r requirements.txt
-# =============================================================================
+# Core ML
+# torch>=2.0.0
+# torchvision>=0.15.0
+# torchaudio>=2.0.0
 
-# ── Core Deep Learning ────────────────────────────────────────────────────────
-torch>=2.1.0
-torchvision>=0.16.0
-torchaudio>=2.1.0
+# Diffusion utilities
+diffusers>=0.25.0
+accelerate>=0.25.0
 
-# ── Diffusion / Generative Models ─────────────────────────────────────────────
-diffusers>=0.27.0                  # HuggingFace Diffusers (reference architectures)
-accelerate>=0.27.0                 # Multi-GPU / mixed-precision training
-transformers>=4.38.0               # CLIP / BERT text encoders for prompt conditioning
+# Architecture components
+einops>=0.7.0
+timm>=0.9.0
 
-# ── Config Management ─────────────────────────────────────────────────────────
-omegaconf>=2.3.0                   # Structured YAML configs
-hydra-core>=1.3.0                  # Config composition & sweeps
+# Config management
+omegaconf>=2.3.0
+pyyaml>=6.0
 
-# ── Image Processing ──────────────────────────────────────────────────────────
-Pillow>=10.0.0
-opencv-python>=4.9.0
+# Metrics
+lpips>=0.1.4
+pytorch-fid>=0.3.0
 scikit-image>=0.22.0
-imageio>=2.33.0
-kornia>=0.7.2                      # Differentiable image augmentation / degradation
 
-# ── Neural Network Utilities ──────────────────────────────────────────────────
-einops>=0.7.0                      # Tensor reshaping for attention blocks
-timm>=0.9.16                       # Vision transformer building blocks
-torchmetrics>=1.3.0                # PSNR, SSIM, FID metrics
-lpips>=0.1.4                       # LPIPS perceptual quality metric
-rotary-embedding-torch>=0.5.3      # Rotary positional embeddings (RoPE)
+# Image processing
+opencv-python>=4.8.0
+Pillow>=10.0.0
 
-# ── Scientific Computing ──────────────────────────────────────────────────────
-numpy>=1.26.0
-scipy>=1.12.0
-pandas>=2.2.0
-h5py>=3.10.0                       # HDF5 for fast dataset caching
-lmdb>=1.4.1                        # Lightning memory-mapped DB for dataset access
-
-# ── Experiment Tracking & Logging ─────────────────────────────────────────────
-wandb>=0.16.0                      # Weights & Biases experiment tracking
-tensorboard>=2.16.0                # TensorBoard logging
-rich>=13.7.0                       # Beautiful terminal output
-tqdm>=4.66.0                       # Progress bars
-
-# ── Visualization ─────────────────────────────────────────────────────────────
+# Visualization & logging
+rich>=13.0.0
+tqdm>=4.66.0
 matplotlib>=3.8.0
 seaborn>=0.13.0
+wandb>=0.16.0
+tensorboard>=2.15.0
 
-# ── Utilities ─────────────────────────────────────────────────────────────────
-PyYAML>=6.0.1
-click>=8.1.7                       # CLI interface for training / eval scripts
-python-dotenv>=1.0.0               # Environment variable management
-colorlog>=6.8.0                    # Coloured logging
+# Scientific computing
+scipy>=1.11.0
+numpy>=1.24.0
 
-# ── Development ───────────────────────────────────────────────────────────────
-pytest>=8.0.0
-black>=24.2.0
-isort>=5.13.0
-flake8>=7.0.0
-jupyter>=1.0.0
-ipykernel>=6.29.0
+# Utilities
+colorama>=0.4.6
+pynvml>=11.5.0
+
+# Web UI
+Flask>=3.0.0

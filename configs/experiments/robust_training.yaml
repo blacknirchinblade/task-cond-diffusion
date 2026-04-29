@@ -1,0 +1,20 @@
+# Multi-Task + Noise-Robust Training — Extension 3
+# Usage: python scripts/train.py --config configs/experiments/robust_training.yaml
+
+model:
+  task_conditioning:
+    enabled: true
+    num_tasks: 4
+    task_embed_dim: 128
+
+data:
+  degradation:
+    robust:
+      enabled: true
+      noise_types: ["gaussian", "poisson", "salt_pepper", "jpeg"]
+      sigma_range: [10, 50]
+      poisson_scale_range: [1.0, 5.0]
+      salt_pepper_prob_range: [0.01, 0.1]
+      jpeg_quality_range: [10, 40]
+
+output_dir: "results/multitask_robust"

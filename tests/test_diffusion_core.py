@@ -1,12 +1,11 @@
 """
 tests/test_diffusion_core.py
 =============================
-Unit tests for the diffusion core: NoiseSchedule, GaussianDiffusion,
-DDPMSampler, DDIMSampler.
+Unit tests for the diffusion core: DiffusionSchedule, ForwardDiffusion,
+ReverseDiffusion, and AdaptiveSampler.
 
 Run::
 
-    conda activate aip_diffusion
     cd TaskCondDiff
     pytest tests/test_diffusion_core.py -v
 """
@@ -16,43 +15,62 @@ import torch
 import torch.nn as nn
 from omegaconf import OmegaConf
 
-from taskcond_diffusion.diffusion import (
-    DDIMSampler,
-    DDPMSampler,
-    GaussianDiffusion,
-    NoiseSchedule,
-)
+from diffusion.schedule import DiffusionSchedule
+from diffusion.forward_process import ForwardDiffusion
+from diffusion.reverse_process import ReverseDiffusion
 
 
-# ─── Fixtures ────────────────────────────────────────────────────────────────
+# ─── Helpers ─────────────────────────────────────────────────────────────────
 
 
-def make_schedule(schedule: str = "cosine", timesteps: int = 100) -> NoiseSchedule:
-    """Build a lightweight NoiseSchedule for testing (T=100)."""
-    cfg = OmegaConf.create(
-        {"schedule": schedule, "timesteps": timesteps, "cosine_s": 8e-3}
-    )
-    return NoiseSchedule(cfg)
+def _make_schedule_cfg(
+    beta_schedule: str = "cosine",
+    num_timesteps: int = 100,
+    beta_start: float = 1e-4,
+    beta_end: float = 0.02,
+) -> OmegaConf:
+    """Create a config compatible with DiffusionSchedule."""
+    return OmegaConf.create({
+        "diffusion": {
+            "beta_schedule": beta_schedule,
+            "num_timesteps": num_timesteps,
+            "beta_start": beta_start,
+            "beta_end": beta_end,
+            "sampling": {
+                "method": "ddim",
+                "ddim_steps": 10,
+                "ddim_eta": 0.0,
+            },
+            "adaptive_sampling": {
+                "enabled": False,
+                "confidence_threshold": 0.95,
+                "min_steps": 2,
+                "max_steps": 50,
+            },
+        },
+    })
 
 
-def make_diffusion(
-    schedule: NoiseSchedule,
-    prediction_type: str = "epsilon",
-) -> GaussianDiffusion:
-    """Build a GaussianDiffusion from a schedule."""
-    cfg = OmegaConf.create(
-        {
-            "prediction_type": prediction_type,
-            "loss_type": "mse",
-            "clip_denoised": True,
-            "model_var_type": "fixed_small",
-        }
-    )
-    return GaussianDiffusion(schedule, cfg)
+def _make_full_cfg() -> OmegaConf:
+    """Full config sufficient for ReverseDiffusion and AdaptiveSampler tests."""
+    base = _make_schedule_cfg()
+    base.model = {
+        "in_channels": 6, "out_channels": 3, "base_channels": 32,
+        "channel_multipliers": [1, 2], "num_res_blocks": 1,
+        "attention_resolutions": [8, 4], "dropout": 0.0, "num_heads": 4,
+        "use_scale_shift_norm": True, "time_embed_dim": 128,
+        "use_flash_attention": False,
+        "task_conditioning": {"enabled": False},
+    }
+    return base
 
 
 class TinyUNet(nn.Module):
-    """Minimal 2-layer UNet stub for testing, ignoring all conditioning."""
+    """Minimal UNet stub for testing diffusion.
+
+    Receives x (3ch noisy) and condition (3ch degraded) separately,
+    concatenates them internally to match the actual UNet API.
+    """
 
     def __init__(self, in_channels: int = 6, out_channels: int = 3) -> None:
         super().__init__()
@@ -66,248 +84,255 @@ class TinyUNet(nn.Module):
         self,
         x: torch.Tensor,
         t: torch.Tensor,
+        condition: torch.Tensor,
         task_id: torch.Tensor | None = None,
-        text_embed: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        return self.net(x)
+        x_in = torch.cat([x, condition], dim=1)
+        return self.net(x_in)
 
 
-class ZeroUNet(nn.Module):
-    """UNet stub that always outputs zeros.
-
-    Used for determinism tests: with zero noise predictions the DDIM
-    trajectory depends solely on the schedule and initial x_T, making
-    two identical seeds provably identical.  Works with any channel count.
-    """
-
-    def forward(
-        self,
-        x: torch.Tensor,
-        t: torch.Tensor,
-        task_id: torch.Tensor | None = None,
-        text_embed: torch.Tensor | None = None,
-    ) -> torch.Tensor:
-        # When condition is stacked: input has 2*C channels; output C channels.
-        out_ch = x.shape[1] // 2 if x.shape[1] % 2 == 0 else x.shape[1]
-        return torch.zeros(
-            x.shape[0], out_ch, x.shape[2], x.shape[3],
-            device=x.device, dtype=x.dtype,
-        )
+# ─── Tests: DiffusionSchedule ────────────────────────────────────────────────
 
 
-# ─── Tests: NoiseSchedule ─────────────────────────────────────────────────────
-
-
-class TestNoiseSchedule:
-    @pytest.mark.parametrize("schedule", ["linear", "cosine", "sqrt"])
+class TestDiffusionSchedule:
+    @pytest.mark.parametrize("schedule", ["linear", "cosine"])
     def test_betas_range(self, schedule: str) -> None:
         """Beta values must lie strictly in (0, 1)."""
-        sched = make_schedule(schedule)
+        cfg = _make_schedule_cfg(beta_schedule=schedule)
+        sched = DiffusionSchedule(cfg)
         assert sched.betas.min() > 0.0
         assert sched.betas.max() < 1.0
 
-    @pytest.mark.parametrize("schedule", ["linear", "cosine", "sqrt"])
+    @pytest.mark.parametrize("schedule", ["linear", "cosine"])
     def test_alphas_cumprod_monotone(self, schedule: str) -> None:
-        """ᾱ_t must be strictly decreasing (more noise at higher t)."""
-        sched = make_schedule(schedule)
+        """ᾱ_t must be strictly decreasing."""
+        cfg = _make_schedule_cfg(beta_schedule=schedule)
+        sched = DiffusionSchedule(cfg)
         diffs = sched.alphas_cumprod[1:] - sched.alphas_cumprod[:-1]
         assert (diffs < 0).all(), "alphas_cumprod must be monotonically decreasing"
 
     def test_q_sample_shape(self) -> None:
-        """q_sample output shape must equal input shape."""
-        sched = make_schedule()
+        cfg = _make_schedule_cfg()
+        sched = DiffusionSchedule(cfg)
+        fwd = ForwardDiffusion(sched)
         x = torch.randn(4, 3, 32, 32)
         t = torch.randint(0, 100, (4,))
-        x_t = sched.q_sample(x, t)
+        x_t = fwd.q_sample(x, t)
         assert x_t.shape == x.shape
 
     def test_q_sample_zero_noise_at_t0(self) -> None:
-        """At t=0 with β_0≈0, x_t should be close to x_0."""
-        sched = make_schedule("cosine", timesteps=100)
+        cfg = _make_schedule_cfg()
+        sched = DiffusionSchedule(cfg)
+        fwd = ForwardDiffusion(sched)
         x = torch.randn(2, 3, 16, 16)
         t = torch.zeros(2, dtype=torch.long)
         noise = torch.zeros_like(x)
-        x_t = sched.q_sample(x, t, noise=noise)
+        x_t = fwd.q_sample(x, t, noise=noise)
         assert torch.allclose(x_t, sched.sqrt_alphas_cumprod[0] * x, atol=1e-5)
 
     def test_schedule_to_device(self) -> None:
-        """NoiseSchedule.to() must move all tensors without error."""
-        sched = make_schedule()
+        cfg = _make_schedule_cfg()
+        sched = DiffusionSchedule(cfg)
         device = "cuda" if torch.cuda.is_available() else "cpu"
         sched.to(device)
         assert sched.betas.device.type == device.split(":")[0]
 
-    def test_repr(self) -> None:
-        sched = make_schedule()
-        r = repr(sched)
-        assert "NoiseSchedule" in r
-        assert "timesteps=100" in r
+    def test_invalid_schedule_raises(self) -> None:
+        cfg = _make_schedule_cfg(beta_schedule="unknown")
+        with pytest.raises(ValueError, match="Unknown beta schedule"):
+            DiffusionSchedule(cfg)
+
+    def test_cosine_betas_bounded(self) -> None:
+        cfg = _make_schedule_cfg(beta_schedule="cosine", num_timesteps=1000)
+        sched = DiffusionSchedule(cfg)
+        assert (sched.betas >= 0).all()
+        assert (sched.betas < 1).all()
 
 
-# ─── Tests: GaussianDiffusion ────────────────────────────────────────────────
+# ─── Tests: ForwardDiffusion ─────────────────────────────────────────────────
 
 
-class TestGaussianDiffusion:
-    @pytest.mark.parametrize(
-        "prediction_type", ["epsilon", "x_start", "v"]
-    )
-    def test_training_losses_keys(self, prediction_type: str) -> None:
-        """training_losses must return correct keys."""
-        sched = make_schedule()
-        diff = make_diffusion(sched, prediction_type)
-        model = TinyUNet(in_channels=6, out_channels=3)
-        x = torch.randn(2, 3, 16, 16)
-        t = torch.randint(0, 100, (2,))
-        cond = torch.randn(2, 3, 16, 16)
-        out = diff.training_losses(model, x, t, condition=cond)
-        for key in ("loss", "loss_per_sample", "noise", "x_t", "pred"):
-            assert key in out, f"Missing key '{key}' in training_losses output"
+class TestForwardDiffusion:
+    def test_q_sample_shape(self) -> None:
+        cfg = _make_schedule_cfg()
+        sched = DiffusionSchedule(cfg)
+        fwd = ForwardDiffusion(sched)
+        x = torch.randn(8, 3, 64, 64)
+        t = torch.randint(0, 100, (8,))
+        x_t = fwd.q_sample(x, t)
+        assert x_t.shape == x.shape
 
-    def test_training_loss_shape(self) -> None:
-        """Loss must be scalar; loss_per_sample must be shape (B,)."""
-        sched = make_schedule()
-        diff = make_diffusion(sched)
-        model = TinyUNet()
-        x = torch.randn(4, 3, 16, 16)
+    def test_q_posterior_mean_variance_shape(self) -> None:
+        """Posterior mean matches input shape; variance is broadcastable."""
+        cfg = _make_schedule_cfg()
+        sched = DiffusionSchedule(cfg)
+        fwd = ForwardDiffusion(sched)
+        x_0 = torch.randn(4, 3, 32, 32)
+        x_t = torch.randn(4, 3, 32, 32)
         t = torch.randint(0, 100, (4,))
-        cond = torch.randn(4, 3, 16, 16)
-        out = diff.training_losses(model, x, t, condition=cond)
-        assert out["loss"].shape == torch.Size([])
-        assert out["loss_per_sample"].shape == torch.Size([4])
+        mean, var, log_var = fwd.q_posterior_mean_variance(x_0, x_t, t)
+        assert mean.shape == x_t.shape
+        # Variance is broadcastable (same for all channels/pixels at given t)
+        assert var.shape[0] == x_t.shape[0]
+        assert log_var.shape[0] == x_t.shape[0]
 
-    def test_training_loss_positive(self) -> None:
-        """MSE loss must be non-negative."""
-        sched = make_schedule()
-        diff = make_diffusion(sched)
-        model = TinyUNet()
+    def test_reparameterization_correctness(self) -> None:
+        """At t=0, q_sample should return approximately x_0."""
+        cfg = _make_schedule_cfg(beta_schedule="linear", num_timesteps=100, beta_start=1e-6)
+        sched = DiffusionSchedule(cfg)
+        fwd = ForwardDiffusion(sched)
         x = torch.randn(2, 3, 16, 16)
-        t = torch.randint(0, 100, (2,))
-        cond = torch.randn(2, 3, 16, 16)
-        out = diff.training_losses(model, x, t, condition=cond)
-        assert out["loss"].item() >= 0.0
+        t = torch.zeros(2, dtype=torch.long)
+        x_t = fwd.q_sample(x, t)
+        # With tiny beta_0, x_t should be very close to x but not exact
+        assert torch.allclose(x_t, x, atol=0.01)
 
-    def test_training_loss_backward(self) -> None:
-        """Loss must support backprop."""
-        sched = make_schedule()
-        diff = make_diffusion(sched)
-        model = TinyUNet()
-        x = torch.randn(2, 3, 16, 16)
-        t = torch.randint(0, 100, (2,))
-        cond = torch.randn(2, 3, 16, 16)
-        out = diff.training_losses(model, x, t, condition=cond)
-        out["loss"].backward()  # must not raise
+
+# ─── Tests: ReverseDiffusion ─────────────────────────────────────────────────
+
+
+class TestReverseDiffusion:
+    def _make_reverse(self, schedule: DiffusionSchedule):
+        cfg = _make_schedule_cfg()
+        return ReverseDiffusion(schedule, cfg)
+
+    def test_predict_x0_from_noise_shape(self) -> None:
+        cfg = _make_schedule_cfg()
+        sched = DiffusionSchedule(cfg)
+        rev = self._make_reverse(sched)
+        x_t = torch.randn(4, 3, 16, 16)
+        t = torch.randint(1, 99, (4,))
+        noise = torch.randn_like(x_t)
+        x_0 = rev.predict_x0_from_noise(x_t, t, noise)
+        assert x_0.shape == x_t.shape
 
     def test_p_mean_variance_shape(self) -> None:
-        """p_mean_variance must return same spatial shape as x_t."""
-        sched = make_schedule()
-        diff = make_diffusion(sched)
+        cfg = _make_full_cfg()
+        sched = DiffusionSchedule(cfg)
+        rev = ReverseDiffusion(sched, cfg)
         model = TinyUNet()
         x_t = torch.randn(2, 3, 16, 16)
-        t = torch.randint(0, 100, (2,))
+        t = torch.randint(1, 99, (2,))
         cond = torch.randn(2, 3, 16, 16)
-        out = diff.p_mean_variance(model, x_t, t, condition=cond)
-        assert out["mean"].shape == x_t.shape
-        assert out["pred_x_start"].shape == x_t.shape
+        mean, var, log_var = rev.p_mean_variance(model, x_t, t, condition=cond)
+        assert mean.shape == x_t.shape  # mean has full shape
+        # Variance is broadcastable
+        assert var.shape[0] == x_t.shape[0]
+        assert log_var.shape[0] == x_t.shape[0]
 
-    def test_clip_denoised(self) -> None:
-        """With clip_denoised=True, pred_x_start must be in [-1, 1]."""
-        sched = make_schedule()
-        diff = make_diffusion(sched)
+    def test_ddim_sample_shape(self) -> None:
+        cfg = _make_full_cfg()
+        cfg.diffusion.sampling.ddim_steps = 5
+        sched = DiffusionSchedule(cfg)
+        rev = ReverseDiffusion(sched, cfg)
         model = TinyUNet()
-        x_t = torch.randn(2, 3, 16, 16) * 5  # amplified input
-        t = torch.randint(0, 100, (2,))
-        cond = torch.randn(2, 3, 16, 16) * 5
-        out = diff.p_mean_variance(model, x_t, t, condition=cond)
-        assert out["pred_x_start"].min() >= -1.0 - 1e-5
-        assert out["pred_x_start"].max() <= 1.0 + 1e-5
-
-    def test_repr(self) -> None:
-        sched = make_schedule()
-        diff = make_diffusion(sched)
-        r = repr(diff)
-        assert "GaussianDiffusion" in r
-        assert "epsilon" in r
-
-
-# ─── Tests: DDIMSampler ───────────────────────────────────────────────────────
-
-
-class TestDDIMSampler:
-    def test_sample_shape(self) -> None:
-        """DDIMSampler.sample must return correct output shape."""
-        sched = make_schedule()
-        diff = make_diffusion(sched)
-        model = TinyUNet()
-        cfg = OmegaConf.create(
-            {"sampling_timesteps": 10, "ddim_eta": 0.0, "ddim_discretize": "uniform"}
-        )
-        sampler = DDIMSampler(diff, cfg)
         shape = (2, 3, 16, 16)
         cond = torch.randn(*shape)
-        x0 = sampler.sample(model, shape, condition=cond, device="cpu")
-        assert x0.shape == torch.Size(shape)
+        x_0 = rev.ddim_sample(model, shape, condition=cond, steps=5, progress=False)
+        assert x_0.shape == torch.Size(shape)
 
-    def test_deterministic_with_eta0(self) -> None:
-        """With η=0 and same seed, two DDIM runs must produce identical outputs."""
-        sched = make_schedule()
-        diff = make_diffusion(sched)
-        model = ZeroUNet()  # deterministic zero-output -> no random drift
-        cfg = OmegaConf.create(
-            {"sampling_timesteps": 5, "ddim_eta": 0.0, "ddim_discretize": "uniform"}
-        )
-        sampler = DDIMSampler(diff, cfg)
-        shape = (1, 3, 8, 8)
-        cond = torch.randn(*shape)
-        torch.manual_seed(42)
-        x0_a = sampler.sample(model, shape, condition=cond, device="cpu")
-        torch.manual_seed(42)
-        x0_b = sampler.sample(model, shape, condition=cond, device="cpu")
-        assert not x0_a.isnan().any(), "DDIM output must not be NaN"
-        assert torch.allclose(x0_a, x0_b, atol=1e-5)
-
-    @pytest.mark.parametrize("discretize", ["uniform", "quad"])
-    def test_discretize_strategies(self, discretize: str) -> None:
-        """Both timestep-spacing strategies must complete without error."""
-        sched = make_schedule()
-        diff = make_diffusion(sched)
-        model = TinyUNet(in_channels=6, out_channels=3)
-        cfg = OmegaConf.create(
-            {
-                "sampling_timesteps": 5,
-                "ddim_eta": 0.0,
-                "ddim_discretize": discretize,
-            }
-        )
-        sampler = DDIMSampler(diff, cfg)
-        shape = (1, 3, 8, 8)
-        cond = torch.randn(*shape)  # always pass condition to match 6-ch model
-        x0 = sampler.sample(model, shape, condition=cond, device="cpu")
-        assert x0.shape == (1, 3, 8, 8)
-
-    def test_repr(self) -> None:
-        sched = make_schedule()
-        diff = make_diffusion(sched)
-        cfg = OmegaConf.create(
-            {"sampling_timesteps": 50, "ddim_eta": 0.0, "ddim_discretize": "uniform"}
-        )
-        sampler = DDIMSampler(diff, cfg)
-        r = repr(sampler)
-        assert "DDIMSampler" in r
-        assert "sampling_timesteps=50" in r
-
-
-# ─── Tests: DDPMSampler ───────────────────────────────────────────────────────
-
-
-class TestDDPMSampler:
-    def test_sample_shape(self) -> None:
-        """DDPMSampler.sample must return correct output shape."""
-        sched = make_schedule(timesteps=10)
-        diff = make_diffusion(sched)
+    def test_p_sample_loop_shape(self) -> None:
+        cfg = _make_full_cfg()
+        cfg.diffusion.num_timesteps = 10
+        sched = DiffusionSchedule(cfg)
+        rev = ReverseDiffusion(sched, cfg)
         model = TinyUNet()
-        cfg = OmegaConf.create({})
-        sampler = DDPMSampler(diff, cfg)
-        shape = (2, 3, 16, 16)
+        shape = (1, 3, 8, 8)
         cond = torch.randn(*shape)
-        x0 = sampler.sample(model, shape, condition=cond, device="cpu")
-        assert x0.shape == torch.Size(shape)
+        x_0 = rev.p_sample_loop(model, shape, condition=cond, progress=False)
+        assert x_0.shape == torch.Size(shape)
+
+    def test_sample_dispatch_ddim(self) -> None:
+        cfg = _make_full_cfg()
+        cfg.diffusion.sampling.method = "ddim"
+        cfg.diffusion.sampling.ddim_steps = 5
+        sched = DiffusionSchedule(cfg)
+        rev = ReverseDiffusion(sched, cfg)
+        model = TinyUNet()
+        shape = (1, 3, 8, 8)
+        cond = torch.randn(*shape)
+        x_0 = rev.sample(model, shape, condition=cond)
+        assert x_0.shape == torch.Size(shape)
+
+    def test_sample_dispatch_ddpm(self) -> None:
+        cfg = _make_full_cfg()
+        cfg.diffusion.sampling.method = "ddpm"
+        cfg.diffusion.num_timesteps = 5
+        sched = DiffusionSchedule(cfg)
+        rev = ReverseDiffusion(sched, cfg)
+        model = TinyUNet()
+        shape = (1, 3, 8, 8)
+        cond = torch.randn(*shape)
+        x_0 = rev.sample(model, shape, condition=cond)
+        assert x_0.shape == torch.Size(shape)
+
+    def test_unknown_method_raises(self) -> None:
+        cfg = _make_full_cfg()
+        cfg.diffusion.sampling.method = "invalid"
+        sched = DiffusionSchedule(cfg)
+        rev = ReverseDiffusion(sched, cfg)
+        model = TinyUNet()
+        shape = (1, 3, 8, 8)
+        cond = torch.randn(*shape)
+        with pytest.raises(ValueError, match="Unknown sampling method"):
+            rev.sample(model, shape, condition=cond)
+
+    def test_deterministic_ddim_with_zero_model(self) -> None:
+        """With eta=0 and a zero-output model, two DDIM runs with same seed are identical."""
+        cfg = _make_full_cfg()
+        cfg.diffusion.sampling.ddim_steps = 5
+        cfg.diffusion.sampling.ddim_eta = 0.0
+        sched = DiffusionSchedule(cfg)
+        rev = ReverseDiffusion(sched, cfg)
+
+        class ZeroUNet(nn.Module):
+            def forward(self, x, t, condition, task_id=None):
+                return torch.zeros(x.shape[0], x.shape[1] // 2, x.shape[2], x.shape[3],
+                                   device=x.device)
+
+        model = ZeroUNet()
+        shape = (1, 3, 8, 8)
+        cond = torch.randn(*shape)
+
+        torch.manual_seed(42)
+        x_a = rev.ddim_sample(model, shape, condition=cond, steps=5, progress=False)
+        torch.manual_seed(42)
+        x_b = rev.ddim_sample(model, shape, condition=cond, steps=5, progress=False)
+
+        assert not x_a.isnan().any()
+        assert torch.allclose(x_a, x_b, atol=1e-5)
+
+
+# ─── Tests: AdaptiveSampler ──────────────────────────────────────────────────
+
+
+class TestAdaptiveSampler:
+    def test_adaptive_sample_runs(self) -> None:
+        """Verify adaptive sampler can run without crashing."""
+        from diffusion.adaptive_sampler import AdaptiveSampler
+        from models.conditioning.confidence_head import ConfidenceHead
+
+        cfg = _make_full_cfg()
+        cfg.diffusion.num_timesteps = 20
+        cfg.diffusion.adaptive_sampling = {
+            "enabled": True,
+            "confidence_threshold": 0.95,
+            "min_steps": 2,
+            "max_steps": 10,
+        }
+        sched = DiffusionSchedule(cfg)
+        rev = ReverseDiffusion(sched, cfg)
+
+        model = TinyUNet()
+        confidence_model = ConfidenceHead(in_channels=6, hidden_dim=64)
+
+        sampler = AdaptiveSampler(rev, cfg, confidence_model)
+
+        shape = (1, 3, 16, 16)
+        cond = torch.randn(*shape)
+
+        x_out, steps_used = sampler.adaptive_sample(
+            model, confidence_model, shape, condition=cond
+        )
+        assert x_out.shape == torch.Size(shape)
+        assert steps_used >= 1

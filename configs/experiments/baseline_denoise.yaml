@@ -1,0 +1,13 @@
+# Baseline Denoising — Single-task Palette-style diffusion
+# Usage: python scripts/train.py --config configs/experiments/baseline_denoise.yaml
+
+model:
+  task_conditioning:
+    enabled: false
+
+# Single-task: only denoise
+dataset:
+  tasks:
+    - denoise
+
+output_dir: "results/baseline_denoise"

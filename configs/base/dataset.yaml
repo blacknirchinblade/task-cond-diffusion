@@ -38,13 +38,17 @@ dataset:
     lowlight: "enhance the brightness of the low-light image"
 
   # ── Denoising ────────────────────────────────────────────────────────────────
-  # Primary source: SIDD (real smartphone noise pairs).
-  # DND is a test-only benchmark (no public clean GT) — not used here.
-  # BSD68 can be added as train_root if downloaded (68 grayscale images).
+  # BSD400 for training with synthetic noise (Gaussian, Poisson, S&P, JPEG).
+  # SIDD val_clean (40 images) for validation.
+  # BSD68 (68 images) as the standard AWGN benchmark test set — different from val.
+  # Extra training roots: Flickr2K + DIV2K (from archive.zip) reused as clean HR images.
+  # WED and CBSD500 are silently skipped if not downloaded.
   denoise:
-    train_root: "datasets/denoise/SIDD/train"
-    val_root:   "datasets/denoise/SIDD/val"
-    paired: true                            # load real noisy/clean pairs from disk
+    train_root: "datasets/denoise/BSD400/train"
+    val_root:   "datasets/denoise/SIDD/val_clean"
+    test_root:  "datasets/denoise/BSD68/test"        # 68-image standard AWGN benchmark
+    extra_roots: []                          # Trimmed: train on BSD400 only for speed (proposal §6.1)
+    paired: false                            # use synthetic noise on clean images
     noise_types: ["gaussian", "poisson", "salt_pepper", "jpeg"]
     gaussian_noise_range: [10, 50]
     poisson_peak: 255
@@ -54,6 +58,8 @@ dataset:
 
   # ── Deblurring ───────────────────────────────────────────────────────────────
   # GoPro ships real paired sharp/blurred images.
+  # Extra paired roots: RealBlur-R and RealBlur-J (real-world camera blur, 980 pairs each).
+  # Both must have sharp/ and blur/ subdirs to be used.
   # _setup() appends self.split → root/train/ and root/test/
   deblur:
     root: "datasets/deblur/GoPro"
@@ -61,27 +67,36 @@ dataset:
     synthetic_augment: true
     kernel_size_range: [15, 31]
     angle_range: [0, 360]
+    extra_roots: []                          # Trimmed: GoPro only (proposal §6.1)
 
   # ── Super-Resolution ─────────────────────────────────────────────────────────
   # DIV2K HR images are used for training; LR is generated on-the-fly (bicubic).
-  # val_root points to Set5 (5 standard benchmark images) for fast validation.
+  # val_root: DIV2K val (100 images). test_root: Set14 (14) + standard benchmarks via extra_test_roots.
+  # Standard SR benchmarks: Set5 (5), Set14 (14), Urban100 (100), BSDS100 (100) = 219 total test.
   superres:
-    train_root: "datasets/superres/DIV2K/train/DIV2K_train_HR"
-    val_root:   "datasets/superres/Set5"
+    train_root: "datasets/superres/DIV2K/train"
+    val_root:   "datasets/superres/DIV2K/val"
+    test_root:  "datasets/superres/Set14/test"       # Set14 — primary SR test benchmark
+    extra_roots: []                                  # Trimmed: DIV2K only for training
+    extra_test_roots:
+      - "datasets/superres/Set5/test"                # standard SR benchmarks for fair comparison
+      - "datasets/superres/Urban100/test"
+      - "datasets/superres/BSDS100/test"
     scale_factor: 4
     downsampling: "bicubic"
     return_upsampled: true
 
   # ── Low-Light Enhancement ────────────────────────────────────────────────────
-  # LOL v1: 485 train pairs + 15 eval pairs.
-  # _setup() maps split → root/train/ or root/eval15/ automatically.
-  # SID (Sony + Fuji) added as extra_roots after running scripts/prepare_sid.py.
-  # prepare_sid.py outputs all sensors combined into SID/train/high + SID/train/low.
-  # extra_roots are silently skipped if the conversion hasn't been run yet.
+  # LOL v1: 414 train pairs, 72 val pairs, 15 test pairs (eval15/).
+  # _setup() maps split → root/train/, root/val/, or root/eval15/ for test.
+  # extra_roots (train only): SID, LOL-v2-Real, LOL-v2-Syn, VE-LOL-L, LSRW, MIT.
+  # extra_test_roots: all datasets that have test/high + test/low dirs.
+  # Total test: 15 (LOL) + 100 (LOLv2-R) + 100 (LOLv2-S) + 100 (VE-Cap) + 100 (VE-Syn)
+  #             + 50 (LSRW) + 100 (MIT) + 1305 (SID) = 1870 test pairs.
   lowlight:
     root: "datasets/lowlight/LOL"
-    extra_roots:
-      - "datasets/lowlight/SID"
+    extra_roots: []                          # Trimmed: LOL only (proposal §6.1)
+    extra_test_roots: []                     # Test only on LOL eval15 (15 standard pairs)
     lowlight_type: "real"
     high_dir: "high"
     low_dir: "low"
@@ -94,14 +109,23 @@ dataset:
     random_crop_size: 256
     random_horizontal_flip: true
     random_vertical_flip: false
-    random_rotation: false
+    random_rotation: false                # Disabled: CPU bottleneck, minimal accuracy benefit
 
   # ── DataLoader ───────────────────────────────────────────────────────────────
   dataloader:
-    batch_size: 8
-    num_workers: 8
+    batch_size: 12
+    num_workers: 12         # Increased to keep more data ready
+    auto_tune_io: true       # Auto-tune workers/prefetch/pin-memory for current hardware/runtime
     pin_memory: true
     persistent_workers: true
-    prefetch_factor: 4
+    prefetch_factor: 8       # Increased to 8 → maximize buffer to keep GPU fed
     task_sampling: "weighted"
     task_weights: [0.3, 0.3, 0.2, 0.2]   # denoise, deblur, superres, lowlight
+    task_weighting:
+      mode: "fixed"          # fixed | adaptive_loss
+      update_every_epochs: 1
+      loss_ema: 0.9
+      momentum: 0.7
+      temperature: 1.0
+      min_weight: 0.15
+      max_weight: 0.40

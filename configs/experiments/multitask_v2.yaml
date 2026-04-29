@@ -1,0 +1,53 @@
+# =============================================================================
+# Multi-Task v2 — bug-fixed retrain
+# Differences vs multitask_base.yaml:
+#   - output_dir: results/v2_multitask_base (preserve old run)
+#   - val_psnr monitor + patience=4 (avoids saving regressed checkpoint)
+#   - PSNR/SSIM evaluated every epoch (drives early-stop signal)
+#   - Frequency loss enabled (Focal Frequency, λ=0.1) — proposal §5.4
+#   - Perceptual loss enabled (VGG16, λ=0.05) — proposal §5.4 (exp04)
+#   - Trimmed datasets: only proposal §6.1 datasets per task
+# Usage:
+#   python scripts/train.py --config configs/experiments/multitask_v2.yaml
+# =============================================================================
+
+model:
+  task_conditioning:
+    enabled: true
+    num_tasks: 4
+    task_embed_dim: 128
+
+dataset:
+  dataloader:
+    task_sampling: "weighted"
+    task_weights: [0.3, 0.3, 0.2, 0.2]
+    task_weighting:
+      mode: "adaptive_loss"
+      update_every_epochs: 1
+      loss_ema: 0.9
+      momentum: 0.7
+      temperature: 1.0
+      min_weight: 0.15
+      max_weight: 0.40
+
+# Combined loss: Charbonnier + Focal Frequency + VGG perceptual.
+# Empirically (proposal §5.4) λ_freq=0.1, λ_perc=0.05 give the best PSNR-LPIPS trade-off.
+loss:
+  spatial:
+    name: "l1"
+    weight: 1.0
+  frequency:
+    enabled: true
+    weight: 0.1
+    type: "focal_frequency"
+    eps: 1.0e-8
+    log_matrix: false
+  perceptual:
+    enabled: true
+    weight: 0.05
+    net: "vgg16"
+    layers: ["relu2_2", "relu3_3", "relu4_3"]
+    loss_type: "l1"
+    normalize_input: true
+
+output_dir: "results/v2_multitask_base"

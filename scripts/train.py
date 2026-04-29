@@ -1,311 +1,292 @@
-#!/usr/bin/env python
-"""
-scripts/train.py
------------------
-Entry-point for training the TaskCondUNet diffusion restoration model.
+"""Main training entry point for TaskCondDiff.
 
-Usage
------
-Single GPU (default config)::
+Loads config, builds model and data pipeline, and runs the training loop.
+Supports both single-task baseline and multi-task training.
 
-    python scripts/train.py
+Usage::
 
-Custom experiment config::
+    # Single-task baseline (denoise)
+    python scripts/train.py --config configs/experiments/baseline_denoise.yaml
 
-    python scripts/train.py --config configs/experiments/exp01_baseline.yaml
+    # Multi-task training
+    python scripts/train.py --config configs/experiments/multitask_base.yaml
 
-CLI overrides (OmegaConf dot-list syntax)::
+    # Resume from checkpoint
+    python scripts/train.py --config configs/experiments/multitask_base.yaml \\
+        --resume results/checkpoints/epoch_0050.pt
 
-    python scripts/train.py training.optimizer.lr=2e-4 training.max_steps=50000
-
-Multi-GPU (DDP) — 2 GPUs::
-
-    torchrun --nproc_per_node=2 scripts/train.py
-
-References
-----------
-- Palette (Saharia et al., SIGGRAPH 2022). arXiv:2111.05826
-- DDPM (Ho et al., NeurIPS 2020). arXiv:2006.11239
+    # Multi-GPU (2 GPUs)
+    torchrun --nproc_per_node=2 scripts/train.py \\
+        --config configs/experiments/multitask_base.yaml
 """
 
 from __future__ import annotations
 
 import argparse
 import logging
+import multiprocessing
 import os
 import sys
 from pathlib import Path
+from typing import Iterable
 
-# Ensure project root is on PYTHONPATH when running as a script
-_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(_ROOT))
+# Use "spawn" to avoid SIGSEGV in DataLoader workers with CUDA.
+# "fork" copies CUDA contexts into worker processes, causing memory
+# corruption in pin_memory threads during long training runs.
+multiprocessing.set_start_method("spawn", force=True)
 
 import torch
-import torch.nn as nn
-from omegaconf import OmegaConf, DictConfig
+import torch.distributed as dist
+from omegaconf import DictConfig, OmegaConf
+from rich.markup import escape as markup_escape
+from rich.console import Console
+from rich.logging import RichHandler
+from rich.panel import Panel
 
-from taskcond_diffusion.models import build_model
-from taskcond_diffusion.losses import build_loss
-from taskcond_diffusion.training import (
-    Trainer,
-    EMAModel,
-    build_scheduler,
-    restoration_collate,
-)
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+os.chdir(PROJECT_ROOT)
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s  %(levelname)-8s  %(name)s: %(message)s",
-    datefmt="%H:%M:%S",
-)
-logger = logging.getLogger("train")
+from data.dataloader_factory import create_dataloaders
+from models.model_factory import build_model
+from training.trainer import DiffusionTrainer
 
-# ── Rich (optional) ──────────────────────────────────────────────────────────
-try:
-    from rich.console import Console
-    from rich.panel import Panel
-    from rich.table import Table
-    _console = Console(highlight=False, force_terminal=True)
-    _RICH = True
-except ImportError:
-    _console = None
-    _RICH = False
+console = Console()
 
 
-def _rich_panel(cfg: DictConfig, train_loader, max_steps: int, device: torch.device) -> None:
-    """Print a startup config summary panel using Rich."""
-    if not _RICH:
-        return
-    tr = cfg.training
-    table = Table.grid(padding=(0, 2))
-    table.add_column(style="bold cyan", justify="right")
-    table.add_column(style="white")
-
-    table.add_row("experiment",    str(cfg.get("experiment", {}).get("name", "—")))
-    table.add_row("device",        str(device))
-    table.add_row("max steps",     f"{max_steps:,}")
-    table.add_row("num epochs",    str(tr.get("num_epochs", "?")))
-    table.add_row("steps/epoch",   str(len(train_loader)))
-    table.add_row("batch size",    str(tr.get("dataloader", {}).get("batch_size",
-                                   cfg.dataset.get("dataloader", {}).get("batch_size", "?"))))
-    table.add_row("optimizer",     str(tr.optimizer.get("name", "adamw")))
-    table.add_row("lr",            str(tr.optimizer.get("lr", 1e-4)))
-    table.add_row("warmup steps",  str(tr.scheduler.get("warmup_steps", 5000)))
-    table.add_row("min lr",        str(tr.scheduler.get("min_lr", 1e-6)))
-    table.add_row("early stop",    str(tr.early_stopping.get("enabled", False))
-                                   + f"  patience={tr.early_stopping.get('patience', 30)}")
-    table.add_row("EMA decay",     str(cfg.model.get("ema", {}).get("decay", 0.9999)))
-    table.add_row("AMP",           str(tr.get("mixed_precision", "no")))
-    table.add_row("output dir",    str(tr.get("output_dir", "results")))
-
-    exp_name = str(cfg.get("experiment", {}).get("name", "TaskCondDiffusion"))
-    _console.print(
-        Panel(
-            table,
-            title=f"[bold magenta]TaskCondDiffusion  —  {exp_name}[/bold magenta]",
-            border_style="magenta",
-        )
+def setup_logging(log_level: str = "INFO") -> None:
+    """Configures Rich-based logging for the entire application."""
+    logging.basicConfig(
+        level=getattr(logging, log_level.upper()),
+        format="%(message)s",
+        datefmt="[%X]",
+        handlers=[RichHandler(console=console, rich_tracebacks=True, enable_link_path=False)],
     )
 
 
-# ---------------------------------------------------------------------------
-# Config helpers
-# ---------------------------------------------------------------------------
-
-def _load_config(args: argparse.Namespace) -> DictConfig:
-    """Merge base configs → experiment override → CLI overrides."""
-    base_cfgs = [
-        _ROOT / "configs" / "base" / "model.yaml",
-        _ROOT / "configs" / "base" / "diffusion.yaml",
-        _ROOT / "configs" / "base" / "dataset.yaml",
-        _ROOT / "configs" / "base" / "training.yaml",
-        _ROOT / "configs" / "base" / "losses.yaml",
-    ]
-    merged = OmegaConf.merge(*[OmegaConf.load(p) for p in base_cfgs])
-
-    if args.config:
-        exp_cfg = OmegaConf.load(args.config)
-        merged  = OmegaConf.merge(merged, exp_cfg)
-
-    if args.overrides:
-        cli_cfg = OmegaConf.from_dotlist(args.overrides)
-        merged  = OmegaConf.merge(merged, cli_cfg)
-
-    return merged
-
-
-# ---------------------------------------------------------------------------
-# Component builders
-# ---------------------------------------------------------------------------
-
-def _build_diffusion(cfg: DictConfig):
-    """Instantiate GaussianDiffusion from diffusion config."""
-    from taskcond_diffusion.diffusion import GaussianDiffusion, NoiseSchedule  # type: ignore
-    schedule = NoiseSchedule(cfg.diffusion)
-    return GaussianDiffusion(schedule, cfg.diffusion)
-
-
-def _build_optimizer(model: nn.Module, cfg: DictConfig) -> torch.optim.Optimizer:
-    opt_cfg  = cfg.training.optimizer
-    opt_name = str(opt_cfg.get("name", "adamw")).lower()
-    lr       = float(opt_cfg.get("lr", 1e-4))
-    wd       = float(opt_cfg.get("weight_decay", 0.0))
-    betas    = tuple(float(b) for b in opt_cfg.get("betas", [0.9, 0.999]))
-    eps      = float(opt_cfg.get("eps", 1e-8))
-
-    if opt_name in ("adamw", "adam_w"):
-        return torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=wd,
-                                 betas=betas, eps=eps)
-    if opt_name == "adam":
-        return torch.optim.Adam(model.parameters(), lr=lr, betas=betas, eps=eps)
-    raise ValueError(f"Unknown optimizer '{opt_name}'. Choose 'adamw' or 'adam'.")
-
-
-def _build_dataloader(cfg: DictConfig, split: str):
-    """Build DataLoader for a given split, catching missing datasets gracefully."""
-    from taskcond_diffusion.data import build_dataset, build_dataloader  # type: ignore
-    ds_cfg = cfg.dataset
-    try:
-        dataset = build_dataset(ds_cfg, split=split)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Could not build %s dataset: %s", split, exc)
+def _read_env_value(env_file: Path, keys: Iterable[str]) -> str | None:
+    """Read the first matching key from an env file."""
+    if not env_file.exists() or not env_file.is_file():
         return None
 
-    loader_cfg = ds_cfg.get("dataloader", {})
-    loader_dict = OmegaConf.to_container(loader_cfg, resolve=True) if loader_cfg else {}
-    bld_cfg = OmegaConf.create({"loader": loader_dict})
-    return build_dataloader(bld_cfg, split=split, dataset=dataset, collate_fn=restoration_collate)
+    wanted = set(keys)
+    try:
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#") or "=" not in stripped:
+                continue
+
+            key, value = stripped.split("=", 1)
+            key = key.strip()
+            if key not in wanted:
+                continue
+
+            value = value.strip().strip("\"").strip("'")
+            if value:
+                return value
+    except OSError:
+        return None
+
+    return None
 
 
-def _build_trainer_cfg(cfg: DictConfig, steps_per_epoch: int) -> DictConfig:
-    """Extract / translate the Trainer-specific config node."""
-    tr        = cfg.training
-    num_epochs = int(tr.get("num_epochs", 500))
-    max_steps  = tr.get("max_steps")
-    if max_steps is None:
-        max_steps = num_epochs * steps_per_epoch
-        logger.info(
-            "max_steps computed from %d epochs × %d steps/epoch = %d",
-            num_epochs, steps_per_epoch, max_steps,
+def bootstrap_wandb_env(project_root: Path) -> None:
+    """Populate WANDB_API_KEY from env vars or standard .env files."""
+    key = (
+        os.environ.get("WANDB_API_KEY")
+        or os.environ.get("WANDB_KEY")
+        or os.environ.get("WANDB_APIKEY")
+    )
+    if not key:
+        for env_file in (project_root / ".env", Path.home() / ".env", Path.home() / ".env.local"):
+            key = _read_env_value(env_file, ("WANDB_API_KEY", "WANDB_KEY", "WANDB_APIKEY"))
+            if key:
+                break
+
+    if key:
+        key = key.strip().strip("\"").strip("'")
+        os.environ["WANDB_API_KEY"] = key
+        os.environ["WANDB_KEY"] = key
+
+
+def configure_runtime_performance(config: DictConfig) -> None:
+    """Enable safe CUDA performance options controlled by config."""
+    perf_cfg = config.training.get("performance", {})
+    allow_tf32 = bool(perf_cfg.get("allow_tf32", True))
+    cudnn_benchmark = bool(perf_cfg.get("cudnn_benchmark", True))
+    matmul_precision = str(perf_cfg.get("matmul_precision", "high")).lower()
+
+    if matmul_precision in {"highest", "high", "medium"}:
+        torch.set_float32_matmul_precision(matmul_precision)
+
+    if torch.cuda.is_available():
+        torch.backends.cuda.matmul.allow_tf32 = allow_tf32
+        torch.backends.cudnn.allow_tf32 = allow_tf32
+        torch.backends.cudnn.benchmark = cudnn_benchmark
+
+    logging.getLogger(__name__).info(
+        "Runtime performance: tf32=%s, cudnn_benchmark=%s, matmul_precision=%s",
+        allow_tf32,
+        cudnn_benchmark,
+        matmul_precision,
+    )
+
+
+def load_config(config_path: str) -> DictConfig:
+    """Loads and merges base + experiment configs.
+
+    Args:
+        config_path: Path to the experiment config YAML.
+
+    Returns:
+        Merged OmegaConf DictConfig.
+    """
+    base_dir = PROJECT_ROOT / "configs" / "base"
+
+    base_configs = []
+    for name in ("model", "training", "data", "dataset", "diffusion", "loss"):
+        path = base_dir / f"{name}.yaml"
+        if path.exists():
+            base_configs.append(OmegaConf.load(str(path)))
+
+    base = OmegaConf.merge(*base_configs)
+
+    config_file = Path(config_path)
+    if not config_file.is_absolute():
+        config_file = PROJECT_ROOT / config_file
+    experiment = OmegaConf.load(str(config_file))
+    config = OmegaConf.merge(base, experiment)
+
+    if "output_dir" not in config:
+        exp_name = Path(config_path).stem
+        config.output_dir = str(PROJECT_ROOT / "results" / exp_name)
+
+    return config
+
+
+def setup_distributed(backend: str = "nccl") -> None:
+    """Initializes PyTorch distributed training if launched with torchrun.
+
+    Args:
+        backend: Communication backend (``"nccl"`` for GPU, ``"gloo"`` for CPU).
+    """
+    if "LOCAL_RANK" in os.environ:
+        world_size = int(os.environ.get("LOCAL_WORLD_SIZE", os.environ.get("WORLD_SIZE", "1")))
+        if world_size <= 1:
+            return
+
+        local_rank = int(os.environ["LOCAL_RANK"])
+        torch.cuda.set_device(local_rank)
+        dist.init_process_group(
+            backend=backend,
+            device_id=torch.device(f"cuda:{local_rank}"),  # silences barrier() UserWarning
         )
-    else:
-        max_steps = int(max_steps)
 
-    es = tr.get("early_stopping", {})
-
-    return OmegaConf.create({
-        "max_steps":       max_steps,
-        "grad_clip":       float(tr.optimizer.get("gradient_clip_norm", 1.0)),
-        "log_every":       int(tr.logging.get("log_every_n_steps", 50)),
-        "save_every":      int(tr.checkpointing.get("save_every_n_epochs", 10)) * steps_per_epoch,
-        "val_every":       int(tr.validation.get("every_n_epochs", 5)) * steps_per_epoch,
-        "output_dir":      str(tr.get("output_dir", "results")),
-        "use_wandb":       bool(tr.logging.get("use_wandb", False)),
-        "wandb_project":   str(tr.logging.get("project", "task-cond-diffusion")),
-        "wandb_run_name":  tr.logging.get("run_name", None),
-        "amp_dtype":       str(tr.get("mixed_precision", "no")),
-        "ema_decay":       float(cfg.model.ema.get("decay", 0.9999))
-                           if cfg.model.get("ema", {}).get("enabled", True) else 0.0,
-        "resume":          tr.get("resume_from", None),
-        "early_stopping":  bool(es.get("enabled", False)),
-        "patience":        int(es.get("patience", 30)),
-        "save_top_k":      int(tr.checkpointing.get("save_top_k", 5)),
-        "grad_accum_steps": int(tr.get("gradient_accumulation_steps", 1)),
-    })
-
-
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Train TaskCondUNet diffusion model")
-    parser.add_argument("--config", type=str, default=None,
-                        help="Path to experiment YAML file (overrides base configs)")
-    parser.add_argument("overrides", nargs="*",
-                        help="OmegaConf dot-list overrides, e.g. training.optimizer.lr=1e-4")
+    """Main training entry point."""
+    parser = argparse.ArgumentParser(
+        description="TaskCondDiff Training",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  Single GPU:
+    python scripts/train.py --config configs/experiments/multitask_base.yaml
+
+  Multi-GPU (2 GPUs):
+    torchrun --nproc_per_node=2 scripts/train.py \\
+        --config configs/experiments/multitask_base.yaml
+
+  Resume from checkpoint:
+    python scripts/train.py --config configs/experiments/multitask_base.yaml \\
+        --resume results/multitask_base/checkpoints/best.pt
+
+  Override config keys:
+    python scripts/train.py --config configs/experiments/multitask_base.yaml \\
+        --override training.optimizer.lr=5e-5 --override training.batch_size=16
+
+  Hyperparameter tuning:
+    python scripts/tune.py --config configs/experiments/multitask_base.yaml \\
+        --trials 20 --tune-epochs 10
+        """,
+    )
+    parser.add_argument("--config", type=str, required=True, help="Experiment config YAML")
+    parser.add_argument("--resume", type=str, default=None, help="Checkpoint path to resume from")
+    parser.add_argument(
+        "--override", type=str, action="append", default=[],
+        help="Config override: key=value (repeatable). E.g. --override training.lr=1e-5",
+    )
     args = parser.parse_args()
 
-    cfg = _load_config(args)
+    setup_logging()
+    config = load_config(args.config)
 
-    # ── Reproducibility ───────────────────────────────────────────────
-    seed = int(cfg.training.get("seed", 42))
-    torch.manual_seed(seed)
+    if args.override:
+        overrides = OmegaConf.from_dotlist(args.override)
+        config = OmegaConf.merge(config, overrides)
 
-    # ── Device ────────────────────────────────────────────────────────
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    logger.info("Device: %s", device)
+    bootstrap_wandb_env(PROJECT_ROOT)
+    configure_runtime_performance(config)
 
-    # ── Model ─────────────────────────────────────────────────────────
-    model = build_model(cfg.model).to(device)
-    logger.info("Model: %s", model)
+    backend = config.training.distributed.get("backend", "nccl")
+    setup_distributed(backend=backend)
 
-    # ── Diffusion ─────────────────────────────────────────────────────
-    diffusion = _build_diffusion(cfg)
-    diffusion.schedule.to(device)  # move schedule tensors to training device
-    logger.info("Diffusion: T=%d, schedule=%s",
-                diffusion.T, cfg.diffusion.get("schedule"))
+    local_rank = int(os.environ.get("LOCAL_RANK", 0))
+    is_main = local_rank == 0
 
-    # ── Loss ──────────────────────────────────────────────────────────
-    loss_cfg = OmegaConf.create({
-        "name": "combined",
-        "spatial": {
-            "type":   "mse" if cfg.losses.mse.get("enabled", True) else "charbonnier",
-            "weight": float(cfg.losses.mse.get("weight", 1.0)),
-        },
-        "frequency": {
-            "enabled":      bool(cfg.losses.frequency.get("enabled", False)),
-            "weight":       float(cfg.losses.frequency.get("weight", 0.1)),
-            "alpha":        float(cfg.losses.frequency.get("ffl_alpha", 1.0)),
-            "patch_factor": int(cfg.losses.frequency.get("ffl_patch_factor", 1)),
-        },
-        "perceptual": {
-            "enabled": bool(cfg.losses.perceptual.get("enabled", False)),
-            "weight":  float(cfg.losses.perceptual.get("weight", 0.05)),
-        },
-    })
-    loss_fn = build_loss(loss_cfg)
-    logger.info("Loss: %s", loss_fn)
+    if is_main:
+        import torch as _torch
+        gpu_info = ""
+        if _torch.cuda.is_available():
+            for i in range(_torch.cuda.device_count()):
+                mem = _torch.cuda.get_device_properties(i).total_memory // (1024 ** 3)
+                gpu_info += f"\n  [dim]GPU {i}: {_torch.cuda.get_device_name(i)} ({mem}GB)[/dim]"
 
-    # ── Datasets ──────────────────────────────────────────────────────
-    train_loader = _build_dataloader(cfg, "train")
-    val_loader   = _build_dataloader(cfg, "val")
-    if train_loader is None:
-        logger.error("Could not build training DataLoader. Exiting.")
+        console.print(Panel(
+            f"[cyan]Config    :[/cyan] [bold]{args.config}[/bold]\n"
+            f"[cyan]Output    :[/cyan] [bold]{config.get('output_dir', 'results')}[/bold]\n"
+            f"[cyan]Resume    :[/cyan] [bold]{args.resume or 'no'}[/bold]"
+            + (f"\n[cyan]Overrides :[/cyan] [dim]{markup_escape(', '.join(args.override))}[/dim]" if args.override else "")
+            + gpu_info,
+            title="[bold white]⚡ TaskCondDiff[/bold white]",
+            border_style="cyan",
+            padding=(1, 2),
+        ))
+
+    multitask = config.model.task_conditioning.get("enabled", False)
+    loaders = create_dataloaders(config, multitask=multitask)
+
+    if "train" not in loaders:
+        console.print("[bold red]❌ No training data found. Check dataset config paths.[/bold red]")
         sys.exit(1)
 
-    # ── Optimizer + Scheduler ─────────────────────────────────────────
-    optimizer    = _build_optimizer(model, cfg)
-    trainer_cfg  = _build_trainer_cfg(cfg, steps_per_epoch=len(train_loader))
-    min_lr_ratio = float(cfg.training.scheduler.get("min_lr", 1e-6)) / float(
-        cfg.training.optimizer.get("lr", 1e-4)
-    )
-    sched_cfg = OmegaConf.create({
-        "type":               "warmup_cosine",
-        "num_warmup_steps":   int(cfg.training.scheduler.get("warmup_steps", 5000)),
-        "num_training_steps": int(trainer_cfg.max_steps),
-        "min_lr_ratio":       float(min_lr_ratio),
-    })
-    scheduler = build_scheduler(optimizer, sched_cfg)
+    if is_main:
+        train_loader = loaders["train"]
+        val_loader = loaders.get("val")
+        train_samples = len(train_loader.dataset)
+        train_batches = len(train_loader)
+        val_samples = len(val_loader.dataset) if val_loader is not None else 0
+        val_batches = len(val_loader) if val_loader is not None else 0
+        console.print(
+            f"[green]✓[/green] DataLoaders ready  "
+            f"train={train_samples} samples ({train_batches} batches)  "
+            f"val={val_samples} samples ({val_batches} batches)"
+        )
 
-    # ── Rich banner ───────────────────────────────────────────────────
-    _rich_panel(cfg, train_loader, int(trainer_cfg.max_steps), device)
+    model = build_model(config)
 
-    # ── Trainer ───────────────────────────────────────────────────────
-    trainer = Trainer(
-        cfg          = trainer_cfg,
-        model        = model,
-        diffusion    = diffusion,
-        loss_fn      = loss_fn,
-        optimizer    = optimizer,
-        train_loader = train_loader,
-        val_loader   = val_loader,
-        scheduler    = scheduler,
+    trainer = DiffusionTrainer(
+        model=model,
+        config=config,
+        train_loader=loaders["train"],
+        val_loader=loaders.get("val"),
+        resume_checkpoint_path=args.resume,
     )
 
-    logger.info("Starting training: max_steps=%d", trainer.max_steps)
+    if args.resume:
+        trainer.resume_from_checkpoint(args.resume)
+
     trainer.train()
-    logger.info("Training complete.")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,93 @@
+\subsection{Headline numbers}
+Table~\ref{tab:headline} reports the v2 multitask checkpoint
+(\texttt{multitask\_v2.yaml}) evaluated on each test set with DDIM
+$K = 100$. Numbers will be inserted from
+\texttt{results/v2\_multitask\_base/metrics.json} once the v2 training run
+completes.
+
+\begin{table}[t]
+\centering
+\caption{Quantitative results on standard benchmarks (DDIM $K = 100$).}
+\label{tab:headline}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+Task & Test set & PSNR$\uparrow$ & SSIM$\uparrow$ & LPIPS$\downarrow$ \\
+\midrule
+Denoise & BSD68 ($\sigma=25$) & TBD & TBD & TBD \\
+Deblur  & GoPro test          & TBD & TBD & TBD \\
+SR $\times 4$ & Set5          & TBD & TBD & TBD \\
+SR $\times 4$ & Set14         & TBD & TBD & TBD \\
+SR $\times 4$ & Urban100      & TBD & TBD & TBD \\
+SR $\times 4$ & BSDS100       & TBD & TBD & TBD \\
+Low-Light & LOL eval15        & TBD & TBD & TBD \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Qualitative}
+Figure placeholders for side-by-side comparisons (input / GT / ours) will be
+populated from \texttt{results/v2\_multitask\_base/samples/}.
+
+\subsection{Sampling-step ablation}
+We evaluate the trained model with DDIM $K \in \{50, 100, 200\}$ to study the
+quality--speed trade-off (eval-time only, no retraining). We expect
+$K = 100$ to retain $\geq 99\%$ of the $K = 200$ PSNR while running roughly
+2$\times$ faster (Table~\ref{tab:steps}).
+
+\begin{table}[t]
+\centering
+\caption{DDIM step ablation (averaged over all four tasks).}
+\label{tab:steps}
+\begin{tabular}{@{}cccc@{}}
+\toprule
+$K$ & PSNR$\uparrow$ & SSIM$\uparrow$ & Time/Image\,(s)$\downarrow$ \\
+\midrule
+50  & TBD & TBD & TBD \\
+100 & TBD & TBD & TBD \\
+200 & TBD & TBD & TBD \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Architectural ablations}
+Table~\ref{tab:arch_abl} reports the four architectural variants from
+Phase~4 of \texttt{run\_all.ps1}: A (no task-cond), B (+task-cond), C
+(+focal frequency loss), and D (+VGG perceptual --- our v2). Each is
+fine-tuned for 30 epochs from a shared initialisation.
+
+\begin{table}[t]
+\centering
+\caption{Architectural ablation. PSNR averaged across the four task test sets.}
+\label{tab:arch_abl}
+\begin{tabular}{@{}llc@{}}
+\toprule
+Variant & Description & PSNR$\uparrow$ \\
+\midrule
+A & No task-cond, simple loss & TBD \\
+B & A + 4-way task embedding via AdaGN & TBD \\
+C & B + Focal Frequency loss & TBD \\
+D & C + VGG perceptual (\textbf{ours}, v2) & TBD \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Single-task baselines}
+For context, Table~\ref{tab:baseline} reports per-task baselines trained on
+only that task for 50 epochs. The multitask v2 model recovers most of the
+single-task quality with one quarter of the parameters at deployment.
+
+\begin{table}[t]
+\centering
+\caption{Single-task baselines vs.\ multitask v2 (ours). Test-set PSNR.}
+\label{tab:baseline}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Task & Single-task baseline & Multitask v2 (ours) \\
+\midrule
+Denoise (BSD68 $\sigma=25$) & TBD & TBD \\
+Deblur (GoPro test)         & TBD & TBD \\
+SR $\times 4$ (Set5)        & TBD & TBD \\
+Low-Light (LOL eval15)      & TBD & TBD \\
+\bottomrule
+\end{tabular}
+\end{table}

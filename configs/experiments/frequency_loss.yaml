@@ -1,0 +1,16 @@
+# Multi-Task + Frequency Loss — Extension 2
+# Usage: python scripts/train.py --config configs/experiments/frequency_loss.yaml
+
+model:
+  task_conditioning:
+    enabled: true
+    num_tasks: 4
+    task_embed_dim: 128
+
+loss:
+  frequency:
+    enabled: true
+    weight: 0.1
+    type: "fft_l1"
+
+output_dir: "results/multitask_freq_loss"

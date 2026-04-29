@@ -1,0 +1,13 @@
+# Baseline Super-Resolution — Single-task Palette-style diffusion
+# Usage: python scripts/train.py --config configs/experiments/baseline_superres.yaml
+# Training params inherited from configs/base/training.yaml (epochs=10000, early stopping)
+
+model:
+  task_conditioning:
+    enabled: false
+
+dataset:
+  tasks:
+    - superres
+
+output_dir: "results/baseline_superres"

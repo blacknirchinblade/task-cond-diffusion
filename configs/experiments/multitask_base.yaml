@@ -1,0 +1,25 @@
+# Multi-Task Base — Task-conditioned universal restoration
+# Usage: python scripts/train.py --config configs/experiments/multitask_base.yaml
+
+model:
+  task_conditioning:
+    enabled: true
+    num_tasks: 4
+    task_embed_dim: 128
+
+# All four tasks enabled (inherits from base dataset.yaml)
+# dataset.tasks already contains: [denoise, deblur, superres, lowlight]
+dataset:
+  dataloader:
+    task_sampling: "weighted"
+    task_weights: [0.3, 0.3, 0.2, 0.2]
+    task_weighting:
+      mode: "adaptive_loss"
+      update_every_epochs: 1
+      loss_ema: 0.9
+      momentum: 0.7
+      temperature: 1.0
+      min_weight: 0.15
+      max_weight: 0.40
+
+output_dir: "results/multitask_base"
