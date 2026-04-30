@@ -58,8 +58,13 @@ class BicubicDownsampleDegradation:
     MODES = ("bicubic", "bilinear", "area")
 
     def __init__(self, cfg: DictConfig) -> None:
-        self.scale: int = int(cfg.get("scale", 4))
-        self.mode: str = str(cfg.get("mode", "bicubic"))
+        scale_cfg = cfg.get("scale", cfg.get("scale_factor", None))
+        if scale_cfg is None:
+            self.scale_factors = [int(s) for s in cfg.get("scale_factors", [4])]
+        else:
+            self.scale_factors = [int(scale_cfg)]
+        self.scale: int = self.scale_factors[0]
+        self.mode: str = str(cfg.get("mode", cfg.get("downsampling", "bicubic")))
         self.return_upsampled: bool = bool(cfg.get("return_upsampled", True))
         self.antialias: bool = bool(cfg.get("antialias", True))
 
@@ -89,8 +94,9 @@ class BicubicDownsampleDegradation:
             ``{"scale": int, "mode": str, "lr_size": (H//s, W//s),
                "degradation_type": "superres"}``
         """
+        scale = random.choice(self.scale_factors)
         C, H, W = image.shape
-        lr_h, lr_w = H // self.scale, W // self.scale
+        lr_h, lr_w = H // scale, W // scale
 
         # Add batch dim for F.interpolate
         image_4d = image.unsqueeze(0)  # (1, C, H, W)
@@ -112,7 +118,7 @@ class BicubicDownsampleDegradation:
             out = lr.squeeze(0).clamp(0.0, 1.0)
 
         return out, {
-            "scale": self.scale,
+            "scale": scale,
             "mode": self.mode,
             "lr_size": (lr_h, lr_w),
             "degradation_type": "superres",

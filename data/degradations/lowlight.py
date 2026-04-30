@@ -61,14 +61,32 @@ class LowLightDegradation:
     """
 
     def __init__(self, cfg: DictConfig) -> None:
-        self.gamma_min: float = float(cfg.get("gamma_min", 1.5))
-        self.gamma_max: float = float(cfg.get("gamma_max", 5.0))
+        gamma_range = cfg.get("gamma_range", None)
+        if (
+            gamma_range is not None
+            and cfg.get("gamma_min") is None
+            and cfg.get("gamma_max") is None
+        ):
+            self.gamma_min = float(gamma_range[0])
+            self.gamma_max = float(gamma_range[1])
+        else:
+            self.gamma_min: float = float(cfg.get("gamma_min", 1.5))
+            self.gamma_max: float = float(cfg.get("gamma_max", 5.0))
         self.gamma_fixed: float | None = (
             float(cfg.gamma_fixed) if cfg.get("gamma_fixed") is not None else None
         )
 
-        self.exposure_min: float = float(cfg.get("exposure_min", 0.05))
-        self.exposure_max: float = float(cfg.get("exposure_max", 0.40))
+        exposure_range = cfg.get("exposure_range", None)
+        if (
+            exposure_range is not None
+            and cfg.get("exposure_min") is None
+            and cfg.get("exposure_max") is None
+        ):
+            self.exposure_min = float(exposure_range[0])
+            self.exposure_max = float(exposure_range[1])
+        else:
+            self.exposure_min: float = float(cfg.get("exposure_min", 0.05))
+            self.exposure_max: float = float(cfg.get("exposure_max", 0.40))
         self.exposure_fixed: float | None = (
             float(cfg.exposure_fixed)
             if cfg.get("exposure_fixed") is not None

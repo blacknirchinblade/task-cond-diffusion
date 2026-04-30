@@ -32,6 +32,11 @@ def build_model(config: DictConfig) -> nn.Module:
         model_cfg = config
 
     name = str(model_cfg.get("name", "conditional_unet")).lower()
+    task_cfg = model_cfg.get("task_conditioning", {})
+    task_conditioning_enabled = bool(task_cfg.get("enabled", False))
+
+    if task_conditioning_enabled:
+        return TaskConditionedUNet(config)
 
     if name in ("conditional_unet", "unet"):
         return ConditionalUNet(config)

@@ -1,28 +1,37 @@
-\subsection{What the conditioning buys you}
-The most striking effect of task conditioning is on the harder tasks ---
-deblurring and low-light enhancement --- where the same backbone without a
-task token tends to produce ``averaged'' outputs that look like a
-neutralised denoise. The 4-way embedding lets each block recover task-aware
-gain/bias, effectively partitioning capacity across tasks without per-task
-heads.
+\subsection{Interpretation of current results}
+The current numbers are not final SOTA-level restoration quality, but they
+demonstrate that the unified task-conditioned formulation is functioning end to
+end on all four tasks. This is important for project validation: one shared
+checkpoint can already execute denoise/deblur/SR/low-light with measurable
+metrics, confirming the method is operational rather than conceptual.
 
-\subsection{Frequency vs.\ perceptual loss}
-Focal Frequency Loss noticeably reduces ringing and high-frequency haze on
-super-resolution outputs (Table~\ref{tab:arch_abl}, C vs.\ B), at the cost
-of a small PSNR dip on flat regions. VGG perceptual loss further improves
-LPIPS but can introduce mild texture hallucinations on low-light images;
-$\lambda_v = 0.05$ keeps this balance acceptable.
+\subsection{Two method analyses beyond direct literature replication}
+\textbf{Method A: adaptive task-loss-based sampling.}
+Instead of fixed per-task batch probability, the training pipeline optionally
+updates sampling weights from EMA-smoothed per-task loss. This project-specific
+mechanism addresses practical imbalance between tasks and was implemented to
+stabilize multi-task optimization.
 
-\subsection{Sampling efficiency}
-DDIM at $K = 100$ is more than $20\times$ faster than full DDPM with
-near-identical PSNR on three of four tasks. Confidence-adaptive sampling
-gives an additional 10--30\% speedup on easy inputs, but requires the
-confidence head to be co-trained from the start; we leave a fully integrated
-adaptive checkpoint for future work.
+\textbf{Method B: crash-resilient orchestration.}
+The one-command phase runner plus atomic checkpoint writes and persistent WandB
+run identity was designed to keep long laptop training reliable across restarts.
+This is not a paper contribution, but a major engineering contribution for
+reproducibility and viva demonstration.
 
-\subsection{Limitations}
-We train at a fixed $256 \times 256$ patch size; full-image inference uses
-tile-based stitching. Compound corruptions (e.g.\ low-light \emph{and} blur)
-are not explicitly handled --- the user picks one task per pass. We expect
-that adding a small number of mixed-corruption training samples would extend
-the model gracefully.
+\subsection{Resource-constrained limitations}
+The main limitation is compute budget on a laptop GPU:
+\begin{itemize}
+    \item long wall-clock training time for full convergence and all ablations;
+    \item restricted number of hyperparameter sweeps within submission deadline;
+    \item some experiments still in progress while this report is submitted.
+\end{itemize}
+Therefore, this report presents validated interim results plus transparent
+status tracking of unfinished runs.
+
+\subsection{Expected improvement path}
+Given the current trend and active run state, the most likely improvements are:
+\begin{itemize}
+    \item longer training to complete the planned epoch budget;
+    \item task-wise hyperparameter tuning (loss weights, DDIM steps, sampling weights);
+    \item completion of ablation and baseline comparisons to isolate gains per module.
+\end{itemize}

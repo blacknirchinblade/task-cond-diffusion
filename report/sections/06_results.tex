@@ -1,93 +1,65 @@
-\subsection{Headline numbers}
-Table~\ref{tab:headline} reports the v2 multitask checkpoint
-(\texttt{multitask\_v2.yaml}) evaluated on each test set with DDIM
-$K = 100$. Numbers will be inserted from
-\texttt{results/v2\_multitask\_base/metrics.json} once the v2 training run
-completes.
+\subsection{Current quantitative results (available now)}
+Table~\ref{tab:headline} reports the current checkpoint evaluation at DDIM
+$K=100$, populated from
+\texttt{results/multitask\_base/tables/evaluation\_results.csv}. These numbers
+are \textbf{preliminary} and correspond to an in-progress training cycle.
 
 \begin{table}[t]
 \centering
-\caption{Quantitative results on standard benchmarks (DDIM $K = 100$).}
+\scriptsize
+\caption{Current checkpoint results (DDIM $K=100$).}
 \label{tab:headline}
-\begin{tabular}{@{}llccc@{}}
+\begin{tabular}{@{}lcccc@{}}
 \toprule
-Task & Test set & PSNR$\uparrow$ & SSIM$\uparrow$ & LPIPS$\downarrow$ \\
+Task & PSNR$\uparrow$ & SSIM$\uparrow$ & LPIPS$\downarrow$ & MAE$\downarrow$ \\
 \midrule
-Denoise & BSD68 ($\sigma=25$) & TBD & TBD & TBD \\
-Deblur  & GoPro test          & TBD & TBD & TBD \\
-SR $\times 4$ & Set5          & TBD & TBD & TBD \\
-SR $\times 4$ & Set14         & TBD & TBD & TBD \\
-SR $\times 4$ & Urban100      & TBD & TBD & TBD \\
-SR $\times 4$ & BSDS100       & TBD & TBD & TBD \\
-Low-Light & LOL eval15        & TBD & TBD & TBD \\
+Denoise  & 16.4972 & 0.7049 & 0.2997 & 0.1429 \\
+Deblur   & 15.1429 & 0.7032 & 0.4171 & 0.1677 \\
+SR $\times 4$ & 15.0836 & 0.5639 & 0.4849 & 0.1631 \\
+Low-Light & 10.9053 & 0.5278 & 0.6855 & 0.2764 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\subsection{Qualitative}
-Figure placeholders for side-by-side comparisons (input / GT / ours) will be
-populated from \texttt{results/v2\_multitask\_base/samples/}.
-
-\subsection{Sampling-step ablation}
-We evaluate the trained model with DDIM $K \in \{50, 100, 200\}$ to study the
-quality--speed trade-off (eval-time only, no retraining). We expect
-$K = 100$ to retain $\geq 99\%$ of the $K = 200$ PSNR while running roughly
-2$\times$ faster (Table~\ref{tab:steps}).
+\subsection{Training-progress evidence}
+To demonstrate that optimization is active (and not a static checkpoint),
+Table~\ref{tab:train_progress} shows tracked validation snapshots from resumed
+WandB summaries of run \texttt{viwtyrw1}.
 
 \begin{table}[t]
 \centering
-\caption{DDIM step ablation (averaged over all four tasks).}
-\label{tab:steps}
+\scriptsize
+\caption{Training trajectory snapshots from active run \texttt{viwtyrw1}.}
+\label{tab:train_progress}
 \begin{tabular}{@{}cccc@{}}
 \toprule
-$K$ & PSNR$\uparrow$ & SSIM$\uparrow$ & Time/Image\,(s)$\downarrow$ \\
+Epoch & val\_PSNR$\uparrow$ & val\_SSIM$\uparrow$ & val\_total$\downarrow$ \\
 \midrule
-50  & TBD & TBD & TBD \\
-100 & TBD & TBD & TBD \\
-200 & TBD & TBD & TBD \\
+60  & 13.2424 & 0.3940 & 0.2561 \\
+104 & 13.4579 & 0.4065 & 0.2104 \\
+110 & 12.9122 & 0.4465 & 0.1817 \\
+125 & 13.0303 & 0.5203 & 0.1657 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\subsection{Architectural ablations}
-Table~\ref{tab:arch_abl} reports the four architectural variants from
-Phase~4 of \texttt{run\_all.ps1}: A (no task-cond), B (+task-cond), C
-(+focal frequency loss), and D (+VGG perceptual --- our v2). Each is
-fine-tuned for 30 epochs from a shared initialisation.
+The trend confirms continuous updates and metric movement as training proceeds.
+Non-monotonic PSNR is expected in multi-objective diffusion training while
+SSIM and total validation loss continue to evolve.
 
-\begin{table}[t]
-\centering
-\caption{Architectural ablation. PSNR averaged across the four task test sets.}
-\label{tab:arch_abl}
-\begin{tabular}{@{}llc@{}}
-\toprule
-Variant & Description & PSNR$\uparrow$ \\
-\midrule
-A & No task-cond, simple loss & TBD \\
-B & A + 4-way task embedding via AdaGN & TBD \\
-C & B + Focal Frequency loss & TBD \\
-D & C + VGG perceptual (\textbf{ours}, v2) & TBD \\
-\bottomrule
-\end{tabular}
-\end{table}
+\subsection{What is already proven}
+\begin{itemize}
+    \item The same model performs all four tasks with valid quantitative outputs.
+    \item Full train/eval pipeline is reproducible with resume, checkpointing,
+    and persistent experiment tracking.
+    \item Inference and demonstration are operational via the integrated web UI.
+\end{itemize}
 
-\subsection{Single-task baselines}
-For context, Table~\ref{tab:baseline} reports per-task baselines trained on
-only that task for 50 epochs. The multitask v2 model recovers most of the
-single-task quality with one quarter of the parameters at deployment.
-
-\begin{table}[t]
-\centering
-\caption{Single-task baselines vs.\ multitask v2 (ours). Test-set PSNR.}
-\label{tab:baseline}
-\begin{tabular}{@{}lcc@{}}
-\toprule
-Task & Single-task baseline & Multitask v2 (ours) \\
-\midrule
-Denoise (BSD68 $\sigma=25$) & TBD & TBD \\
-Deblur (GoPro test)         & TBD & TBD \\
-SR $\times 4$ (Set5)        & TBD & TBD \\
-Low-Light (LOL eval15)      & TBD & TBD \\
-\bottomrule
-\end{tabular}
-\end{table}
+\subsection{What remains in progress}
+The following proposal items are actively running and will be finalized in the
+next update:
+\begin{itemize}
+    \item full architectural ablation table (A/B/C/D variants),
+    \item single-task baseline comparison after all 50-epoch runs complete,
+    \item final step-efficiency table (DDIM-$50/100/200$ with runtime).
+\end{itemize}

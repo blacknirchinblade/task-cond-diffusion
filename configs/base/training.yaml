@@ -7,7 +7,7 @@
 training:
   # ── General ──────────────────────────────────────────────────────────────────
   seed: 42
-  epochs: 1000                          # Max training budget; early stopping exits sooner
+  epochs: 200                           # Reduced from 1000 so cosine LR actually decays within budget
   batch_size: 12                        # Per-GPU batch size
   accumulation_steps: 2                 # Effective batch = batch_size × accum
   num_workers: 8                        # DataLoader workers (reduced from 14 to avoid I/O contention)
@@ -54,13 +54,14 @@ training:
     decay: 0.9999
 
   # ── Checkpointing ────────────────────────────────────────────────────────────
-  # Monitor val_psnr (image quality) instead of val_total (noise-prediction loss).
-  # The loss can keep improving while sample PSNR plateaus or drops — saving by
-  # loss caused us to keep the worst checkpoint in stage-5 multitask training.
+  # Monitor val_total (composite loss) instead of val_psnr.
+  # val_psnr is computed via fast DDIM sampling on a small subset, and at low
+  # ddim_steps the PSNR signal is too noisy / pessimistic mid-training.
+  # val_total is monotone-ish and gives a far cleaner early-stop signal.
   checkpoint:
     save_best: true
-    monitor: "val_psnr"
-    mode: "max"
+    monitor: "val_total"
+    mode: "min"
 
   # ── Logging ──────────────────────────────────────────────────────────────────
   logging:
@@ -68,18 +69,18 @@ training:
     wandb_project: "taskcond-diffusion"
     log_every: 50
     val_every: 1                        # Validate every epoch
-    psnr_eval_every: 1                  # PSNR/SSIM every epoch (drives val_psnr early-stop)
+    psnr_eval_every: 2                  # PSNR/SSIM every 2 epochs (informational; not used for early-stop)
     psnr_eval_batches: 4
-    psnr_eval_steps: 20
+    psnr_eval_steps: 100                # 100 steps matches inference policy; 20 was too aggressive mid-training
     use_tensorboard: true
 
   # ── Early Stopping ───────────────────────────────────────────────────────────
   early_stopping:
     enabled: true
-    patience: 4
-    monitor: "val_psnr"
-    mode: "max"
-    min_delta: 1.0e-2                    # 0.01 dB PSNR — tighter for short-deadline runs
+    patience: 15                        # Bumped from 4 → 15: val_total is smoother but slower
+    monitor: "val_total"
+    mode: "min"
+    min_delta: 1.0e-3                    # 0.001 in normalised loss space (~equivalent to 0.05 dB PSNR)
 
   # ── Gradient clipping ────────────────────────────────────────────────────────
   grad_clip_norm: 1.0

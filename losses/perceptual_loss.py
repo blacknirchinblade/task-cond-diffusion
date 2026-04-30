@@ -96,11 +96,12 @@ class VGGPerceptualLoss(nn.Module):
         # Apply ImageNet normalization
         return (x - self.mean) / self.std
 
-    def _extract_features(self, x: Tensor) -> dict[str, Tensor]:
+    def _extract_features(self, x: Tensor, detach: bool = False) -> dict[str, Tensor]:
         """Extract features from specified VGG layers.
 
         Args:
             x: Input tensor, shape (B, 3, H, W) in [-1, 1] or [0, 1].
+            detach: If True, avoid tracking gradients through the input.
 
         Returns:
             Dictionary mapping layer names to feature tensors.
@@ -110,14 +111,15 @@ class VGGPerceptualLoss(nn.Module):
         if self.normalize_input:
             x = self._normalize(x)
 
-        # VGG weights are frozen, so no need to track gradients
-        with torch.no_grad():
-            for idx, layer in enumerate(self.vgg_layers):
-                x = layer(x)
-                # Check if this index corresponds to a requested layer
-                for name, layer_idx in self.LAYER_NAME_TO_IDX.items():
-                    if name in self.layers and idx == layer_idx - 1:
-                        features[name] = x
+        if detach:
+            x = x.detach()
+
+        for idx, layer in enumerate(self.vgg_layers):
+            x = layer(x)
+            # Check if this index corresponds to a requested layer
+            for name, layer_idx in self.LAYER_NAME_TO_IDX.items():
+                if name in self.layers and idx == layer_idx - 1:
+                    features[name] = x
 
         return features
 
@@ -132,7 +134,8 @@ class VGGPerceptualLoss(nn.Module):
             Scalar loss tensor.
         """
         pred_features = self._extract_features(predicted)
-        target_features = self._extract_features(target)
+        with torch.no_grad():
+            target_features = self._extract_features(target, detach=True)
 
         total_loss = torch.tensor(0.0, device=predicted.device)
 

@@ -1,6 +1,5 @@
 # Datasets (too large for git)
-datasets/
-data/datasets/
+/datasets/
 
 # Model checkpoints
 results/checkpoints/*.pt

@@ -46,9 +46,26 @@ class MotionBlurDegradation:
     """
 
     def __init__(self, cfg: DictConfig) -> None:
-        self.kernel_min: int = int(cfg.get("kernel_min", 13))
-        self.kernel_max: int = int(cfg.get("kernel_max", 31))
-        self.angle_range: float = float(cfg.get("angle_range", 180.0))
+        kernel_range = cfg.get("kernel_size_range", None)
+        if (
+            kernel_range is not None
+            and cfg.get("kernel_min") is None
+            and cfg.get("kernel_max") is None
+        ):
+            self.kernel_min = int(kernel_range[0])
+            self.kernel_max = int(kernel_range[1])
+        else:
+            self.kernel_min: int = int(cfg.get("kernel_min", 13))
+            self.kernel_max: int = int(cfg.get("kernel_max", 31))
+        angle_cfg = cfg.get("angle_range", 180.0)
+        if isinstance(angle_cfg, (list, tuple)) or (
+            hasattr(angle_cfg, "__len__") and not isinstance(angle_cfg, str)
+        ):
+            self.angle_min = float(angle_cfg[0])
+            self.angle_max = float(angle_cfg[1])
+        else:
+            self.angle_min = 0.0
+            self.angle_max = float(angle_cfg)
 
         # Ensure kernel sizes are odd
         if self.kernel_min % 2 == 0:
@@ -112,7 +129,7 @@ class MotionBlurDegradation:
         """
         # Sample random odd kernel size
         k = random.randrange(self.kernel_min, self.kernel_max + 1, 2)
-        angle = random.uniform(0, self.angle_range)
+        angle = random.uniform(self.angle_min, self.angle_max)
 
         kernel = self._make_motion_kernel(k, angle).to(image.device)
 
@@ -132,7 +149,7 @@ class MotionBlurDegradation:
         return (
             f"MotionBlurDegradation("
             f"kernel_min={self.kernel_min}, kernel_max={self.kernel_max}, "
-            f"angle_range={self.angle_range}°)"
+            f"angle_range=[{self.angle_min}, {self.angle_max}]°)"
         )
 
 
@@ -148,8 +165,17 @@ class GaussianBlurDegradation:
     """
 
     def __init__(self, cfg: DictConfig) -> None:
-        self.sigma_min: float = float(cfg.get("sigma_min", 0.5))
-        self.sigma_max: float = float(cfg.get("sigma_max", 5.0))
+        sigma_range = cfg.get("sigma_range", None)
+        if (
+            sigma_range is not None
+            and cfg.get("sigma_min") is None
+            and cfg.get("sigma_max") is None
+        ):
+            self.sigma_min = float(sigma_range[0])
+            self.sigma_max = float(sigma_range[1])
+        else:
+            self.sigma_min: float = float(cfg.get("sigma_min", 0.5))
+            self.sigma_max: float = float(cfg.get("sigma_max", 5.0))
         self.sigma_fixed: float | None = (
             float(cfg.sigma_fixed) if cfg.get("sigma_fixed") is not None else None
         )

@@ -62,8 +62,17 @@ class GaussianNoiseDegradation:
     """
 
     def __init__(self, cfg: DictConfig) -> None:
-        self.sigma_min: float = float(cfg.get("sigma_min", 10.0))
-        self.sigma_max: float = float(cfg.get("sigma_max", 50.0))
+        sigma_range = cfg.get("gaussian_noise_range", cfg.get("sigma_range", None))
+        if (
+            sigma_range is not None
+            and cfg.get("sigma_min") is None
+            and cfg.get("sigma_max") is None
+        ):
+            self.sigma_min = float(sigma_range[0])
+            self.sigma_max = float(sigma_range[1])
+        else:
+            self.sigma_min: float = float(cfg.get("sigma_min", 10.0))
+            self.sigma_max: float = float(cfg.get("sigma_max", 50.0))
         self.sigma_fixed: float | None = (
             float(cfg.sigma_fixed) if cfg.get("sigma_fixed") is not None else None
         )
@@ -123,8 +132,24 @@ class PoissonNoiseDegradation:
     """
 
     def __init__(self, cfg: DictConfig) -> None:
-        self.peak_min: float = float(cfg.get("peak_min", 20.0))
-        self.peak_max: float = float(cfg.get("peak_max", 800.0))
+        peak_range = cfg.get("poisson_scale_range", None)
+        if (
+            cfg.get("poisson_peak") is not None
+            and cfg.get("peak_min") is None
+            and cfg.get("peak_max") is None
+        ):
+            self.peak_min = float(cfg.get("poisson_peak"))
+            self.peak_max = float(cfg.get("poisson_peak"))
+        elif (
+            peak_range is not None
+            and cfg.get("peak_min") is None
+            and cfg.get("peak_max") is None
+        ):
+            self.peak_min = float(peak_range[0])
+            self.peak_max = float(peak_range[1])
+        else:
+            self.peak_min: float = float(cfg.get("peak_min", 20.0))
+            self.peak_max: float = float(cfg.get("peak_max", 800.0))
         self.peak_fixed: float | None = (
             float(cfg.peak_fixed) if cfg.get("peak_fixed") is not None else None
         )
@@ -179,8 +204,24 @@ class SaltPepperDegradation:
     """
 
     def __init__(self, cfg: DictConfig) -> None:
-        self.prob_min: float = float(cfg.get("prob_min", 0.01))
-        self.prob_max: float = float(cfg.get("prob_max", 0.10))
+        prob_range = cfg.get("salt_pepper_prob_range", None)
+        if (
+            cfg.get("salt_pepper_amount") is not None
+            and cfg.get("prob_min") is None
+            and cfg.get("prob_max") is None
+        ):
+            self.prob_min = float(cfg.get("salt_pepper_amount"))
+            self.prob_max = float(cfg.get("salt_pepper_amount"))
+        elif (
+            prob_range is not None
+            and cfg.get("prob_min") is None
+            and cfg.get("prob_max") is None
+        ):
+            self.prob_min = float(prob_range[0])
+            self.prob_max = float(prob_range[1])
+        else:
+            self.prob_min: float = float(cfg.get("prob_min", 0.01))
+            self.prob_max: float = float(cfg.get("prob_max", 0.10))
         self.prob_fixed: float | None = (
             float(cfg.prob_fixed) if cfg.get("prob_fixed") is not None else None
         )
@@ -236,8 +277,17 @@ class JPEGDegradation:
     """
 
     def __init__(self, cfg: DictConfig) -> None:
-        self.quality_min: int = int(cfg.get("quality_min", 10))
-        self.quality_max: int = int(cfg.get("quality_max", 95))
+        quality_range = cfg.get("jpeg_quality_range", None)
+        if (
+            quality_range is not None
+            and cfg.get("quality_min") is None
+            and cfg.get("quality_max") is None
+        ):
+            self.quality_min = int(quality_range[0])
+            self.quality_max = int(quality_range[1])
+        else:
+            self.quality_min: int = int(cfg.get("quality_min", 10))
+            self.quality_max: int = int(cfg.get("quality_max", 95))
         self.quality_fixed: int | None = (
             int(cfg.quality_fixed)
             if cfg.get("quality_fixed") is not None

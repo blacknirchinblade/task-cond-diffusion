@@ -161,7 +161,11 @@ class DegradationPipeline:
                 f"Choose from {list(builders.keys())}."
             )
 
-        task_cfg = cfg.get(task, {})
+        task_cfg = cfg.get(task, None)
+        if task_cfg is None:
+            # Dataset classes pass their per-task config directly, while some
+            # tests/scripts pass the full data.degradation config with task keys.
+            task_cfg = cfg
         operator = builders[task](task_cfg)
         return cls(operator, task_name=task)
 
@@ -183,7 +187,16 @@ class DegradationPipeline:
           salt_pepper, jpeg} at each call — used for noise-robust training
           (Extension 3 of this project).
         """
-        noise_type: str = str(cfg.get("noise_type", "gaussian"))
+        noise_type_cfg = cfg.get("noise_type", None)
+        if noise_type_cfg is None:
+            noise_types = list(cfg.get("noise_types", []))
+            noise_type = (
+                "mixed"
+                if len(noise_types) > 1
+                else (noise_types[0] if noise_types else "gaussian")
+            )
+        else:
+            noise_type = str(noise_type_cfg)
 
         if noise_type == "gaussian":
             return GaussianNoiseDegradation(cfg)

@@ -37,19 +37,17 @@
 
 % ----------------------------------------------------------------------------
 \begin{abstract}
-We present \textit{TaskCondDiff}, a single conditional diffusion model that
-performs four image restoration tasks --- Gaussian denoising, motion
-deblurring, $\times 4$ super-resolution, and low-light enhancement --- using a
-shared backbone whose behaviour is switched at inference time by a discrete
-task token $\tau \in \{0, 1, 2, 3\}$. Building on the Palette
-image-to-image diffusion framework, we add (i) a 4-way task embedding
-injected via FiLM/AdaGN at every U-Net block, (ii) a combined Charbonnier +
-Focal Frequency + VGG16 perceptual loss, and (iii) DDIM sampling with a
-per-task step policy and an optional confidence head for adaptive early
-stopping. We train the model on BSD400, GoPro, DIV2K, and LOL for the four
-tasks respectively, and evaluate on standard benchmarks (BSD68, GoPro test,
-Set5/Set14/Urban100/BSDS100, LOL eval15). Results, ablations, and a live web
-demo accompany the paper.
+This report presents the current status of \textit{TaskCondDiff}, a single
+conditional diffusion model for four restoration tasks: Gaussian denoising,
+motion deblurring, $\times 4$ super-resolution, and low-light enhancement.
+The system uses one shared U-Net backbone and switches behaviour at inference
+with a discrete task token $\tau \in \{0,1,2,3\}$. Relative to the proposal,
+we have implemented the full training/evaluation pipeline, task-conditioned
+FiLM/AdaGN modulation, combined spatial-frequency-perceptual losses, DDIM
+inference, checkpoint auto-resume, and a demo web UI. We report preliminary
+benchmark numbers from the current checkpoint and document ongoing training
+status, observed bottlenecks, and a concrete plan for further improvements via
+longer training and hyperparameter tuning under laptop-GPU constraints.
 \end{abstract}
 
 \begin{IEEEkeywords}

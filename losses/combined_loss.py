@@ -98,14 +98,29 @@ class CombinedLoss(nn.Module):
         target: Tensor,
         confidence_pred: Optional[Tensor] = None,
         current_sample: Optional[Tensor] = None,
+        x0_pred: Optional[Tensor] = None,
+        x0_target: Optional[Tensor] = None,
     ) -> dict[str, Tensor]:
         """Compute all enabled loss components and return them with the total.
 
+        ``predicted`` / ``target`` are the noise-domain pair (eps_pred, eps).
+        Spatial loss is applied to that pair (DDPM L_simple objective).
+
+        ``x0_pred`` / ``x0_target`` are the image-domain pair (x_0_hat, x_0).
+        Frequency and perceptual losses are applied to that pair when both are
+        provided — applying them on the noise pair is meaningless because
+        Gaussian noise has no spatial/perceptual structure.
+
+        If the image-domain pair is not given, frequency and perceptual fall
+        back to the noise pair (legacy behaviour, kept for ablations).
+
         Args:
-            predicted: Model prediction (noise or clean image), shape ``(B, C, H, W)``.
-            target: Ground truth, shape ``(B, C, H, W)``.
+            predicted:    Model prediction in the noise domain (eps_pred), (B,C,H,W).
+            target:       Ground-truth noise (eps), (B,C,H,W).
             confidence_pred: Optional confidence head output for confidence loss.
-            current_sample: Optional current sample estimate for confidence loss.
+            current_sample:  Optional current sample estimate for confidence loss.
+            x0_pred:      Predicted clean image x_0_hat, (B,C,H,W).
+            x0_target:    Ground-truth clean image x_0, (B,C,H,W).
 
         Returns:
             Dictionary with keys ``"total"``, ``"spatial"``, and optionally
@@ -113,24 +128,23 @@ class CombinedLoss(nn.Module):
         """
         losses: dict[str, Tensor] = {}
 
-        # Spatial loss
         spatial = self.spatial_loss(predicted, target)
         losses["spatial"] = spatial
         total = self.spatial_weight * spatial
 
-        # Frequency loss
+        aux_pred = x0_pred if x0_pred is not None else predicted
+        aux_target = x0_target if x0_target is not None else target
+
         if self.freq_enabled:
-            freq = self.freq_loss(predicted, target)
+            freq = self.freq_loss(aux_pred, aux_target)
             losses["frequency"] = freq
             total = total + self.freq_weight * freq
 
-        # Perceptual loss
         if self.perc_enabled and self._perc_loss is not None:
-            perc = self._perc_loss(predicted, target)
+            perc = self._perc_loss(aux_pred, aux_target)
             losses["perceptual"] = perc
             total = total + self.perc_weight * perc
 
-        # Confidence loss
         if (
             self.conf_enabled
             and self._conf_loss is not None

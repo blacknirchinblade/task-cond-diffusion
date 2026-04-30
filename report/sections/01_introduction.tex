@@ -1,30 +1,32 @@
-Most image restoration networks are trained one task at a time. A denoiser does
-not deblur; a super-resolver does not relight a low-light image. Yet
-real-world degraded images often suffer from compound corruption (sensor noise
-\emph{and} motion blur \emph{and} compression), and deploying four separate
-models triples both compute and storage cost.
+Most restoration systems are still trained and deployed per task (one model for
+denoising, one for deblurring, etc.). This is expensive to maintain and hard to
+demo in a single course project. Our objective is to show that one conditional
+diffusion model can perform four tasks from a shared backbone, while remaining
+reproducible and demonstrable in real time.
 
-We ask the question: \emph{can a single neural network perform four
-restoration tasks well, with task selection happening only at inference time?}
-To answer this, we build on top of the Palette image-to-image diffusion
-framework \cite{saharia2022palette}, a unified conditional generative
-formulation that treats restoration as $p(x_0 \mid y)$ --- sampling a clean
-image $x_0$ given a degraded $y$. We extend it with a learned 4-way task
-embedding that is injected at every U-Net block via FiLM
-\cite{perez2018film} / AdaGN, so that the same backbone gates its features
-differently for each task. We additionally combine pixel-, frequency-, and
-perceptual-domain losses to balance fidelity and realism.
+We follow Palette-style conditional diffusion \cite{saharia2022palette} and
+extend it with explicit task conditioning via FiLM/AdaGN
+\cite{perez2018film}. The same model predicts restoration trajectories for
+different tasks by changing only the task token $\tau$. In parallel, we built
+an end-to-end engineering pipeline (training, evaluation, ablations, UI) so the
+project can be defended in viva with executable evidence, not only theory.
 
-Our contributions are:
+This report is intentionally status-aware: it presents what is already working,
+what numbers are currently available, and what is still under training.
+
+Our current contributions are:
 \begin{enumerate}
-    \item A \textbf{Task-Conditioned U-Net} that handles denoising, deblurring,
-    super-resolution, and low-light enhancement from a single shared
-    backbone, switched at inference by a 4-way embedding.
-    \item A \textbf{combined-loss} formulation (Charbonnier + Focal Frequency
-    \cite{jiang2021focal} + VGG16 perceptual \cite{johnson2016perceptual})
-    that gives both sharp pixels and realistic texture.
-    \item A \textbf{per-task DDIM step policy} and an optional
-    \textbf{confidence-adaptive early-stop} sampler for fast inference.
-    \item A reproducible \texttt{run\_all.ps1} pipeline and a Flask web UI for
-    live demos and qualitative comparisons.
+    \item \textbf{From-scratch implementation of TaskCondDiff:} diffusion core,
+    task-conditioned U-Net, losses, trainer, evaluation scripts, and web demo
+    integrated in one repository.
+    \item \textbf{Mathematical and architectural realization:} conditional
+    reverse diffusion with 4-way task embedding injected at every residual block.
+    \item \textbf{Two project-specific method analyses beyond direct paper
+    recipes:}
+    (i) adaptive task-loss-based sampling reweighting during training, and
+    (ii) crash-resilient training orchestration with auto-resume and persistent
+    experiment identity.
+    \item \textbf{Current quantitative evidence:} preliminary benchmark results
+    on denoise/deblur/super-resolution/low-light plus ongoing-training trends
+    and limitations due to laptop-GPU runtime budget.
 \end{enumerate}

@@ -1,9 +1,9 @@
 # =============================================================================
 # Multi-Task v2 — bug-fixed retrain
 # Differences vs multitask_base.yaml:
-#   - output_dir: results/v2_multitask_base (preserve old run)
-#   - val_psnr monitor + patience=4 (avoids saving regressed checkpoint)
-#   - PSNR/SSIM evaluated every epoch (drives early-stop signal)
+#   - output_dir: results/v2_multitask_fixed (fresh run; do not resume broken checkpoints)
+#   - val_total monitor + patience=15 (stable early-stop/checkpoint signal)
+#   - PSNR/SSIM evaluated every 2 epochs (informational sample quality check)
 #   - Frequency loss enabled (Focal Frequency, λ=0.1) — proposal §5.4
 #   - Perceptual loss enabled (VGG16, λ=0.05) — proposal §5.4 (exp04)
 #   - Trimmed datasets: only proposal §6.1 datasets per task
@@ -12,6 +12,7 @@
 # =============================================================================
 
 model:
+  name: "task_cond_unet"
   task_conditioning:
     enabled: true
     num_tasks: 4
@@ -50,4 +51,4 @@ loss:
     loss_type: "l1"
     normalize_input: true
 
-output_dir: "results/v2_multitask_base"
+output_dir: "results/v2_multitask_fixed"

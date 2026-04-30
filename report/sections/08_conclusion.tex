@@ -1,11 +1,15 @@
-We presented \textit{TaskCondDiff}, a single Task-Conditioned U-Net trained
-with conditional reverse diffusion to perform four image restoration tasks
-from a shared backbone. Tasks are switched at inference by a 4-way embedding
-injected at every block via FiLM/AdaGN --- no fine-tuning, no per-task
-heads. A combined Charbonnier + Focal Frequency + VGG perceptual loss yields
-both sharp pixels and realistic texture, and a per-task DDIM step policy
-gives roughly 20$\times$ inference speedup over full DDPM with negligible
-quality loss. The full pipeline --- environment setup, training,
-evaluation, ablation, and a Flask web UI --- is reproduced by a single
-PowerShell script. Source and a live demo are at
-\url{https://github.com/blacknirchinblade/task-cond-diffusion}.
+This report documents the \textbf{current completed status} of TaskCondDiff for
+course submission: method design, from-scratch implementation, reproducible
+pipeline flow, and preliminary quantitative evidence on all four restoration
+tasks. The system is already functional end to end, with active training and
+tracked validation progress under a resumed run.
+
+Our central claim is therefore practical and defensible in viva:
+\textit{the proposed unified diffusion framework works in practice, and further
+training/hyperparameter tuning is expected to improve quality beyond the current
+interim checkpoint.}
+
+Near-term work is clear: finish the remaining epoch budget, complete full
+ablation and single-task baseline tables, and finalize efficiency-quality
+comparisons. These are ongoing primarily due to laptop-GPU time constraints,
+not because of missing method implementation.

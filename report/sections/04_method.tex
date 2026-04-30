@@ -48,6 +48,18 @@ small head $c_\phi(x_t)$ predicting whether the current sample is
 ``good enough'', and stops when $c_\phi(x_t) \ge \tau_c$ (default $0.95$)
 after a warmup. All three samplers are exposed in the web UI.
 
+\subsection{Architectural flow summary}
+For presentation clarity, the end-to-end data flow is:
+\begin{enumerate}
+    \item degraded image $y$ and noisy state $x_t$ are channel-concatenated;
+    \item timestep embedding $e_t$ and task embedding $e_\tau$ are fused;
+    \item encoder-bottleneck-decoder U-Net predicts $\epsilon_\theta$;
+    \item $\epsilon_\theta$ is converted to $\hat{x}_0$ and used by the reverse update;
+    \item DDPM or DDIM iterates until $t=0$ (or confidence-based early stop).
+\end{enumerate}
+This provides the ``architecture diagram in words'' used in viva when image
+figures are unavailable.
+
 \subsection{Training recipe}
 We train for up to 1000 epochs with AdamW (lr $1\!\times\!10^{-4}$, betas
 $(0.9, 0.999)$, no weight decay), a cosine warmup schedule (10 warmup

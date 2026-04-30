@@ -21,21 +21,47 @@ $\tau$ & Task & Train & Test \\
 \end{tabular}
 \end{table}
 
-\subsection{Implementation}
-The model is implemented in PyTorch~2.x. We use
-\texttt{torch.compile} (default mode), channels-last memory layout, and TF32
-on an RTX~5090 (24\,GB). Training uses our custom \texttt{trainer.py}, with
-atomic checkpoint saves, EMA weights, and persistent WandB run IDs for
-crash-resume. The full training/eval pipeline is reproduced by a single
-PowerShell script, \texttt{scripts/run\_all.ps1}.
+\subsection{Project execution flow}
+To present the work as a complete, viva-ready story, we run the same fixed flow:
+\begin{enumerate}
+    \item Phase 0: environment, GPU, and dataset preflight;
+    \item Phase 1: multi-task training with auto-resume;
+    \item Phase 2: DDIM-$100$ evaluation on all tasks;
+    \item Phase 3: sampling-step study ($K = 50, 200$);
+    \item Phase 4: architectural ablations (A/B/C/D variants);
+    \item Phase 5: single-task baselines;
+    \item Phase 6: web UI launch for demonstration.
+\end{enumerate}
+This flow is implemented in one script (\texttt{scripts/run\_all.ps1}).
+
+\subsection{Code provenance and implementation contribution}
+\textbf{Implemented from scratch in this project:} diffusion schedule and
+samplers, task-conditioned U-Net integration, loss-combination logic, trainer
+with EMA/checkpointing, evaluation scripts, orchestration scripts, and Flask
+UI integration. \textbf{Reused external components:} PyTorch ecosystem
+libraries, pretrained VGG16 features for perceptual loss, and WandB/TensorBoard
+SDKs. Method design follows prior literature
+\cite{ho2020ddpm,song2021ddim,saharia2022palette,jiang2021focal,johnson2016perceptual},
+while the repository implementation and engineering pipeline are ours.
+
+\subsection{Current training status (submission snapshot)}
+At report time, the main run is active and resumed with persistent WandB ID
+\texttt{viwtyrw1}. Log evidence indicates:
+\begin{itemize}
+    \item resumed from epoch 120 toward a 200-epoch target;
+    \item train loader: 4516 samples (376 batches), val loader: 612 samples (51 batches);
+    \item hardware: RTX 5090 Laptop GPU (\textasciitilde23\,GB visible VRAM);
+    \item mixed precision and compile enabled, with checkpoint auto-resume.
+\end{itemize}
+Hence the pipeline is functioning end to end, while full convergence and all
+ablations are still running under laptop runtime limits.
 
 \subsection{Sampling}
 Unless otherwise stated, evaluation uses DDIM with $K = 100$ steps and
-$\eta = 0$. The web UI defaults to the per-task auto policy
-($K \in \{80, 120, 160, 100\}$).
+$\eta = 0$. The web UI default is a per-task policy
+($K \in \{80, 120, 160, 100\}$ for denoise/deblur/SR/low-light).
 
 \subsection{Metrics}
-We report PSNR ($\uparrow$) and SSIM ($\uparrow$) on each test set.
-Where applicable we also report LPIPS ($\downarrow$) using the AlexNet
-backbone of \cite{lpips2018}. Numbers are computed on $\hat{x}_0$ rendered to
-8-bit RGB.
+We report PSNR ($\uparrow$), SSIM ($\uparrow$), LPIPS ($\downarrow$), and MAE
+($\downarrow$) where available. LPIPS uses the AlexNet backbone
+\cite{lpips2018}. Numbers are computed from generated $\hat{x}_0$ outputs.

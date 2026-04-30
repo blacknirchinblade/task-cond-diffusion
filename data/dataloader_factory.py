@@ -96,6 +96,16 @@ def _task_cfg_with_task_id(ds_cfg: DictConfig, task_name: str) -> DictConfig | N
     task_ids = ds_cfg.get("task_ids", {})
     if cfg.get("task_id") is None and task_ids is not None and task_name in task_ids:
         cfg.task_id = int(task_ids.get(task_name))
+
+    aug_cfg = ds_cfg.get("augmentation", {})
+    if cfg.get("patch_size") is None:
+        cfg.patch_size = int(aug_cfg.get("random_crop_size", 256))
+    if cfg.get("random_horizontal_flip") is None:
+        cfg.random_horizontal_flip = bool(aug_cfg.get("random_horizontal_flip", True))
+    if cfg.get("random_vertical_flip") is None:
+        cfg.random_vertical_flip = bool(aug_cfg.get("random_vertical_flip", False))
+    if cfg.get("normalize") is None:
+        cfg.normalize = "minus1_1"
     return cfg
 
 

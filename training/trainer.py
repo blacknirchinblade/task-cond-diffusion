@@ -135,6 +135,8 @@ class DiffusionTrainer:
 
         self.schedule = DiffusionSchedule(config).to(self.device)
         self.forward_diffusion = ForwardDiffusion(self.schedule)
+        from diffusion.reverse_process import ReverseDiffusion
+        self.reverse_diff_train = ReverseDiffusion(self.schedule, config)
 
         self.criterion = CombinedLoss(config).to(self.device)
         self.optimizer = create_optimizer(self._unwrapped_model, config)
@@ -1014,10 +1016,23 @@ class DiffusionTrainer:
                         predicted_noise = model_output
                         confidence_pred = None
 
+                    # Image-domain x_0_hat for frequency / perceptual losses.
+                    # Applying those losses on (eps_pred, eps) is meaningless —
+                    # Gaussian noise has no spatial/perceptual structure.
+                    # Clamp to [-1, 1] (the data value range): at large t,
+                    # sqrt(alpha_bar) → 0 so unclamped x0_pred can blow up and
+                    # overflow fp16 / send VGG out-of-range. Hard clamp gives a
+                    # straight-through gradient inside the range.
+                    x0_pred = self.reverse_diff_train.predict_x0_from_noise(
+                        x_t, t, predicted_noise
+                    ).clamp(-1.0, 1.0)
+
                     loss_dict = self.criterion(
                         predicted_noise, noise,
                         confidence_pred=confidence_pred,
                         current_sample=x_t,
+                        x0_pred=x0_pred,
+                        x0_target=clean,
                     )
                     loss = loss_dict["total"] / accum_steps
 
@@ -1175,7 +1190,15 @@ class DiffusionTrainer:
                     else:
                         predicted_noise = model_output
 
-                    loss_dict = self.criterion(predicted_noise, noise)
+                    x0_pred = self.reverse_diff_train.predict_x0_from_noise(
+                        x_t, t, predicted_noise
+                    ).clamp(-1.0, 1.0)
+
+                    loss_dict = self.criterion(
+                        predicted_noise, noise,
+                        x0_pred=x0_pred,
+                        x0_target=clean,
+                    )
 
                 for key, val in loss_dict.items():
                     running_losses[key] = running_losses.get(key, 0.0) + val.item()
